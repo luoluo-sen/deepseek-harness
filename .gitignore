@@ -1,0 +1,15 @@
+# ---- 开发临时物 / 敏感配置(不入库) ----
+.tmp/
+.playwright-cli/
+.worktrees/
+.codex-tasks/
+output/
+**/.codegraph/
+
+# ---- 嵌套官方 clone(内容已在 GitHub master,避免 gitlink 空壳) ----
+deepseek-harness/
+
+# ---- Node 等常规 ----
+node_modules/
+*.log
+.DS_Store

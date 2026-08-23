@@ -1,0 +1,62 @@
+{
+  "name": "dsh-antigravity-orchestrator",
+  "version": "0.6.6",
+  "description": "Official AGY CLI subagent provider with account routing, browser login, quota and token/TPS telemetry, proxy pool, dashboard, and full-log export for DeepSeek Harness",
+  "type": "module",
+  "main": "./index.js",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "lib/**/*.js",
+    "ui/*",
+    "cordis.patch.yml",
+    "README.md",
+    "README.zh.md",
+    "LICENSE",
+    "docs/*.md",
+    "test/*.js",
+    "e2e/**/*.mjs"
+  ],
+  "engines": {
+    "node": "^22.19.0 || >=24.0.0"
+  },
+  "license": "MIT",
+  "keywords": [
+    "deepseek-harness",
+    "dsh-plugin",
+    "antigravity",
+    "agy",
+    "subagent",
+    "orchestrator"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "^4.0.1",
+    "@deepseek-ai/dsh-llm": ">=0.1.1-rc.2 <0.3.0",
+    "@deepseek-ai/dsh-subagent": ">=0.1.1-rc.2 <0.3.0",
+    "@deepseek-ai/dsh-subprocess": ">=0.1.1-rc.2 <0.3.0",
+    "@deepseek-ai/dsh-tools": ">=0.1.1-rc.2 <0.3.0"
+  },
+  "dependencies": {
+    "@deepseek-ai/schemastery": "^3.18.1",
+    "proxy-agent": "^6.5.0"
+  },
+  "scripts": {
+    "test": "node --test test/core.test.js test/artifact-delivery.test.js test/run-manager.integration.test.js test/jobs-bridge.test.js test/agy-session.test.js test/jobs-real.integration.test.js test/supervision.test.js test/race.test.js",
+    "check": "node --check index.js && node --check lib/agy-session.js && node --check lib/artifact-delivery.js && node --check lib/http.js && node --check lib/job-bridge.js && node --check lib/messages.js && node --check lib/metrics.js && node --check lib/parent-digest.js && node --check lib/quota.js && node --check lib/run-ledger.js && node --check lib/run-state.js && node --check lib/runner.js && node --check lib/state.js && node --check lib/supervision.js && node --check lib/utils.js && node --check lib/zip.js && node --check ui/app.js",
+    "e2e": "node e2e/run.mjs && node e2e/quota-client.mjs && node e2e/metrics-replay.mjs"
+  },
+  "sideEffects": false,
+  "types": "./index.d.ts"
+}

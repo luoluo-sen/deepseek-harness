@@ -1,0 +1,6 @@
+# Install one Host-plane Antigravity provider, model-facing tools, and an optional
+# local web dashboard. The plugin still works in headless profiles without a
+# webServer service.
+- insert:
+    - id: antigravity-orchestrator
+      name: 'dsh-antigravity-orchestrator'
