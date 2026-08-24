@@ -40,6 +40,11 @@ const publicLandlockPackages = new Set([
 /** Deliberate source payloads whose exact bytes are part of the package's audit surface. */
 const publicationSourceAllowlist: Readonly<Record<string, readonly string[]>> = {
   '@deepseek-ai/node-addon-landlock-run': ['src/main.c'],
+  '@deepseek-ai/dsh-antigravity-orchestrator': ['tools/legacy_transform.py'],
+}
+/** Integrations with an externally governed release line rather than the DSH family version. */
+const independentPackageVersions: Readonly<Record<string, string>> = {
+  '@deepseek-ai/dsh-antigravity-orchestrator': '0.7.0-rc.1',
 }
 const repositoryUrl = 'git+https://github.com/deepseek-harness/deepseek-harness.git'
 /**
@@ -141,6 +146,7 @@ function workspaceManifests(): WorkspaceManifest[] {
 }
 
 const packageFileExtras: Readonly<Record<string, readonly string[]>> = {
+  '@deepseek-ai/dsh-antigravity-orchestrator': ['ui', 'tools/legacy_transform.py'],
   // Statically linked client libraries keep their stylesheets next to the emitted
   // JavaScript, which imports them by relative path: the compile shell runs
   // them through its own CSS pipeline, so the sheets are published artifacts.
@@ -341,8 +347,9 @@ function checkWorkspace({ dir, manifest }: WorkspaceManifest): string[] {
     if (peer && dev && peer !== dev) {
       errors.push(`${label}: @deepseek-ai/cordis peer (${peer}) and dev (${dev}) ranges must match`)
     }
-    if (manifest.version !== repositoryVersion) {
-      errors.push(`${label}: package.json version must match root version ${repositoryVersion ?? '(missing)'}`)
+    const expectedVersion = independentPackageVersions[manifest.name] ?? repositoryVersion
+    if (manifest.version !== expectedVersion) {
+      errors.push(`${label}: package.json version must match ${expectedVersion === repositoryVersion ? 'root version' : 'independent package version'} ${expectedVersion ?? '(missing)'}`)
     }
     if (manifest.type !== 'module') {
       errors.push(`${label}: package.json must set "type": "module"`)

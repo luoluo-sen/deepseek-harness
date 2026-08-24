@@ -1,0 +1,50 @@
+name: Antigravity orchestrator release candidate
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'antigravity-orchestrator-v*'
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Package (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - windows-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @deepseek-ai/dsh-antigravity-orchestrator run build
+      - run: pnpm --filter @deepseek-ai/dsh-antigravity-orchestrator test
+      - id: pack
+        name: Pack and checksum
+        shell: pwsh
+        working-directory: packages/integration/antigravity-orchestrator
+        run: |
+          $metadata = npm pack --json | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $archive = $metadata.filename
+          $hash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash *$archive" | Set-Content -LiteralPath "$archive.sha256" -Encoding utf8NoBOM
+          "archive=$archive" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dsh-antigravity-orchestrator-0.7.0-rc.1-${{ runner.os }}
+          path: |
+            packages/integration/antigravity-orchestrator/${{ steps.pack.outputs.archive }}
+            packages/integration/antigravity-orchestrator/${{ steps.pack.outputs.archive }}.sha256
+          if-no-files-found: error
+          retention-days: 14
