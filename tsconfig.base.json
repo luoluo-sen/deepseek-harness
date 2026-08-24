@@ -259,6 +259,7 @@
         "./packages/preset/*/src",
         "./packages/subagent/*/src",
         "./packages/jobs/*/src",
+        "./packages/integration/*/src",
         "./packages/experimental/*/src",
         "./packages/workflow/*/src",
         "./packages/web/*/src",

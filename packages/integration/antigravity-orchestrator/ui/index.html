@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Antigravity 控制面</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar" aria-label="主导航">
+      <div class="brand"><span class="brand-mark">AG</span><div><strong>Antigravity</strong><small>DSH 控制面</small></div></div>
+      <nav class="nav">
+        <button class="nav-item is-active" data-view="overview"><span aria-hidden="true">[]</span><span>概览</span></button>
+        <button class="nav-item" data-view="accounts"><span aria-hidden="true">@</span><span>账号</span></button>
+        <button class="nav-item" data-view="runs"><span aria-hidden="true">></span><span>运行</span></button>
+        <button class="nav-item" data-view="settings"><span aria-hidden="true">*</span><span>设置</span></button>
+      </nav>
+      <div class="side-foot"><span class="health-dot"></span><span>官方 CLI 边界</span></div>
+    </aside>
+    <main class="main">
+      <header class="topbar">
+        <div><p class="eyebrow">CONTROL PLANE</p><h1 id="page-title">运行概览</h1></div>
+        <div class="toolbar"><span id="connection" class="status neutral">连接中</span><button id="refresh" class="button secondary" type="button">刷新</button></div>
+      </header>
+      <section id="overview" class="view is-active">
+        <div id="metrics" class="metric-grid" aria-live="polite"></div>
+        <div class="section-grid">
+          <section class="panel launch">
+            <div class="panel-head"><div><p class="eyebrow">DELEGATE</p><h2>启动官方 AGY</h2></div><span class="badge">Jobs 托管</span></div>
+            <form id="run-form">
+              <label>任务<textarea name="task" rows="5" required></textarea></label>
+              <div class="form-row"><label>工作目录<input name="cwd" type="text"></label><label>后台执行<select name="background"><option value="true">是</option><option value="false">前台等待</option></select></label></div>
+              <div class="form-actions"><button class="button primary" type="submit">启动运行</button><span id="run-feedback" class="muted" role="status"></span></div>
+            </form>
+          </section>
+          <section class="panel"><div class="panel-head"><div><p class="eyebrow">STORAGE</p><h2>持久化健康</h2></div></div><dl id="storage-health" class="facts"></dl></section>
+        </div>
+        <section class="panel"><div class="panel-head"><div><p class="eyebrow">RECENT RUNS</p><h2>最近运行</h2></div><button class="button text" data-view-link="runs" type="button">查看全部</button></div><div id="recent-runs" class="run-list"></div></section>
+      </section>
+      <section id="accounts" class="view"><div class="view-head"><div><p class="eyebrow">IDENTITY</p><h2>账号</h2><p class="muted">认证由官方 AGY 与操作系统密钥环负责。</p></div></div><div id="account-table" class="table-wrap"></div></section>
+      <section id="runs" class="view"><div class="view-head"><div><p class="eyebrow">EVENT SOURCED</p><h2>运行</h2><p class="muted">事件序列是事实源，快照可从事件重建。</p></div><label class="owner-filter">Owner Session<input id="owner-session" type="text" value=""></label></div><div id="runs-table" class="table-wrap"></div></section>
+      <section id="settings" class="view"><div class="view-head"><div><p class="eyebrow">POLICY</p><h2>设置</h2></div></div><section class="panel settings-panel"><dl id="settings-list" class="facts"></dl><label class="admin-token-field">管理员令牌<input id="admin-token" type="password" autocomplete="off" placeholder="仅本次浏览器会话使用"></label><div class="callout"><strong>配额</strong><span>默认关闭。CLI 文本仅供管理员查看，不参与路由、禁用账号或认证判断。</span></div></section></section>
+      <div id="error" class="error-banner" role="alert" hidden></div>
+    </main>
+  </div>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
