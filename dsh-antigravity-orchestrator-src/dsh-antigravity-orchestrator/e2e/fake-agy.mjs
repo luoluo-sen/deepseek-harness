@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
-import { appendFileSync } from 'node:fs'
+import { appendFileSync, writeFileSync } from 'node:fs'
+import { isAbsolute, relative, resolve, sep } from 'node:path'
 
 const args = process.argv.slice(2)
 const envFile = process.env.E2E_ENV_FILE
@@ -29,8 +30,19 @@ if (args.includes('agents')) {
 }
 
 if (args.includes('--input-format')) {
+  const permissionMode = process.env.E2E_PERMISSION_MODE || (args.includes('--dangerously-skip-permissions')
+    ? 'always-proceed'
+    : args.includes('--sandbox')
+      ? 'proceed-in-sandbox'
+      : 'request-review')
+  if (process.env.E2E_NEVER_EXIT === '1') {
+    process.stdout.write(`${JSON.stringify({ event: 'init', permission_mode: permissionMode, conversation_id: `conv-${process.env.E2E_ACCOUNT_ID || 'never'}` })}\n`)
+    process.stdin.resume()
+    setInterval(() => {}, 1_000)
+    await new Promise(() => {})
+  }
   if (process.env.E2E_PERSISTENT === '1') {
-    process.stdout.write(`${JSON.stringify({ event: 'init', conversation_id: `conv-${process.env.E2E_ACCOUNT_ID || 'persistent'}` })}\n`)
+    process.stdout.write(`${JSON.stringify({ event: 'init', permission_mode: permissionMode, conversation_id: `conv-${process.env.E2E_ACCOUNT_ID || 'persistent'}` })}\n`)
     let buffer = ''
     let step = 0
     const emitTurn = value => {
@@ -60,11 +72,34 @@ if (args.includes('--input-format')) {
       let task = 'unknown'
       try { task = JSON.parse(input).message.content } catch {}
       const account = process.env.E2E_ACCOUNT_ID || 'unknown'
-      process.stdout.write(`${JSON.stringify({ event: 'init', conversation_id: `conv-${account}` })}\n`)
+      let status = process.env.E2E_FAILURE_WITH_OUTPUT === '1' ? 'FAILED' : 'SUCCESS'
+      let error
+      if (process.env.E2E_WRITE_PATH) {
+        const target = isAbsolute(process.env.E2E_WRITE_PATH)
+          ? process.env.E2E_WRITE_PATH
+          : resolve(process.cwd(), process.env.E2E_WRITE_PATH)
+        const relativeTarget = relative(process.cwd(), target)
+        const outsideWorkspace = relativeTarget === '..'
+          || relativeTarget.startsWith(`..${sep}`)
+          || isAbsolute(relativeTarget)
+        if (args.includes('--sandbox') && outsideWorkspace) {
+          status = 'FAILED'
+          error = 'sandbox denied write outside authorized workspace'
+        } else {
+          try {
+            writeFileSync(target, 'fake AGY authorized write\n')
+          } catch (writeError) {
+            status = 'FAILED'
+            error = `write failed: ${writeError.message}`
+          }
+        }
+      }
+      process.stdout.write(`${JSON.stringify({ event: 'init', permission_mode: permissionMode, conversation_id: `conv-${account}` })}\n`)
       process.stdout.write(`${JSON.stringify({ event: 'step_update', step_update: { conversation_id: `conv-${account}`, step_index: 0, step_type: 'agent_response', state: 'DONE', duration_seconds: 2, usage: { input_tokens: 1000, output_tokens: 100, thinking_tokens: 20, cache_read_tokens: 2000, total_tokens: 1100 } } })}\n`)
       process.stdout.write(`${JSON.stringify({ event: 'step_update', step_update: { step_index: 0, step_type: 'tool', state: 'DONE', tool_name: 'e2e-probe' } })}\n`)
       process.stdout.write(`${JSON.stringify({ event: 'step_update', step_update: { conversation_id: `conv-${account}`, step_index: 2, step_type: 'agent_response', state: 'DONE', duration_seconds: 3, usage: { input_tokens: 800, output_tokens: 200, thinking_tokens: 50, cache_read_tokens: 3000, total_tokens: 1000 } } })}\n`)
-      process.stdout.write(`${JSON.stringify({ event: 'result', result: { status: process.env.E2E_FAILURE_WITH_OUTPUT === '1' ? 'FAILED' : 'SUCCESS', conversation_id: `conv-${account}`, response: `completed:${task}`, error: process.env.E2E_FAILURE_WITH_OUTPUT === '1' ? 'simulated protocol failure' : undefined, structured_output: args.includes('--json-schema') ? { summary: `structured:${task}`, artifact_content: `# ${task}\n\nstructured artifact\n`, needs_decision: false, tests: ['fake-test'] } : undefined, duration_seconds: 5, usage: { input_tokens: 1800, output_tokens: 300, thinking_tokens: 70, cache_read_tokens: 5000, total_tokens: 2100 } } })}\n`)
+      if (!error && process.env.E2E_FAILURE_WITH_OUTPUT === '1') error = 'simulated protocol failure'
+      process.stdout.write(`${JSON.stringify({ event: 'result', result: { status, conversation_id: `conv-${account}`, response: `completed:${task}`, error, structured_output: args.includes('--json-schema') ? { summary: `structured:${task}`, artifact_content: `# ${task}\n\nstructured artifact\n`, needs_decision: false, tests: ['fake-test'] } : undefined, duration_seconds: 5, usage: { input_tokens: 1800, output_tokens: 300, thinking_tokens: 70, cache_read_tokens: 5000, total_tokens: 2100 } } })}\n`)
       resolveDone()
     })
   })

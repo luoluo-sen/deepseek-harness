@@ -37,6 +37,12 @@ runs/<run-id>/
 
 A selected account remains fixed for the entire run. Quota/rate-limit failures are recorded as terminal outcomes and never trigger a retry or account change.
 
+## Permission inheritance
+
+Parent-owned calls capture the DSH `sandboxPolicy` and `approval` facts synchronously at delegation. The capture happens before archive hydration, account selection, executable resolution, or any other asynchronous preparation. A run keeps that immutable snapshot even if the parent session later records a different mode. Persistent sessions capture once at process creation and reuse the same translation for every serialized turn.
+
+For dashboard/admin calls with no parent Agent, set `parentlessPermissionMode` to `workspace-write` or `danger-full-access`. The deprecated `defaultSandbox` and `allowUnsafeSkipPermissions` fields are accepted only for migration/compatibility; they are never consulted for a parent-owned run. A `read-only` parent or a custom sandbox/approval tuple fails before AGY spawn. If AGY reports an unexpected `init.permission_mode`, the run is failed and the process is terminated before tool output is trusted.
+
 ## Supervision
 
 For a leader Agent, start `antigravity_run` with `background: true` and one of:

@@ -4,3 +4,7 @@
 - insert:
     - id: antigravity-orchestrator
       name: 'dsh-antigravity-orchestrator'
+      config:
+        parentlessPermissionMode: workspace-write
+        enforceAgyPermissionEcho: true
+        readOnlyStrategy: reject

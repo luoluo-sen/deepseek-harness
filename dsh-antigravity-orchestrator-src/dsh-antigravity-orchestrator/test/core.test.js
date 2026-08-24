@@ -59,7 +59,7 @@ test('state persists accounts, round robin, and conversations atomically', async
 })
 
 test('state migrates every supported version explicitly and refuses future versions without touching them', async () => {
-  for (const version of [1, 2, 3, 4, 5]) {
+  for (const version of [1, 2, 3, 4, 5, 6]) {
     const dir = await mkdtemp(resolve(tmpdir(), `agy-state-v${version}-`))
     try {
       await writeFile(resolve(dir, 'state.json'), `${JSON.stringify({
@@ -70,8 +70,10 @@ test('state migrates every supported version explicitly and refuses future versi
       })}\n`)
       const store = await new StateStore(dir).init()
       const state = store.snapshot()
-      assert.equal(state.version, 6)
+      assert.equal(state.version, 7)
       assert.equal(state.settings.defaultModel, `model-v${version}`)
+      assert.equal(state.settings.parentlessPermissionMode, 'workspace-write')
+      assert.equal(Object.hasOwn(state.settings, 'defaultSandbox'), false)
       assert.equal(state.recentRuns[0].eventSeq, 0)
       assert.deepEqual(state.recentRuns[0].artifacts, [])
     } finally {
@@ -85,6 +87,25 @@ test('state migrates every supported version explicitly and refuses future versi
     await writeFile(path, '{"version":999,"sentinel":"keep"}\n')
     await assert.rejects(new StateStore(dir).init(), /unsupported Antigravity state version 999/)
     assert.equal(JSON.parse(await readFile(path, 'utf8')).sentinel, 'keep')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('state migration translates legacy defaultSandbox and marks old run permissions unknown', async () => {
+  const dir = await mkdtemp(resolve(tmpdir(), 'agy-state-permission-migration-'))
+  try {
+    await writeFile(resolve(dir, 'state.json'), `${JSON.stringify({
+      version: 6,
+      settings: { defaultSandbox: false },
+      accounts: [],
+      recentRuns: [{ id: 'legacy-run', status: 'completed', defaultSandbox: false }],
+    })}\n`)
+    const store = await new StateStore(dir).init()
+    const state = store.snapshot()
+    assert.equal(state.settings.parentlessPermissionMode, 'danger-full-access')
+    assert.equal(Object.hasOwn(state.settings, 'defaultSandbox'), false)
+    assert.deepEqual(state.recentRuns[0].permission, { source: 'legacy-unknown' })
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
@@ -163,8 +184,7 @@ test('AGY run uses documented stream-input flags and keeps the prompt off argv',
     effort: 'high',
     agent: 'reviewer',
     printTimeout: '15m',
-    sandbox: true,
-    unsafeSkipPermissions: false,
+    permission: { agySandbox: true, agySkipPermissions: false },
   })
   assert.deepEqual(argv.slice(0, 6), ['/usr/bin/agy', '--wrapper', '--input-format', 'stream-json', '--output-format', 'stream-json'])
   assert.ok(!argv.includes('review project'))

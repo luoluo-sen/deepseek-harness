@@ -25,7 +25,14 @@ import {
 } from './lib/utils.js'
 
 export const name = 'antigravity-orchestrator'
-export const inject = ['subagents', 'subprocess', 'tools', 'agents']
+export const inject = [
+  'subagents',
+  'subprocess',
+  'tools',
+  'agents',
+  'sandboxPolicy',
+  'approval',
+]
 
 export const Config = z.object({
   providerName: z.string().min(1).default('antigravity'),
@@ -39,7 +46,8 @@ export const Config = z.object({
   rejectUnauthenticatedRemote: z.boolean().default(true),
   allowArbitraryCwd: z.boolean().default(false),
   allowedRoots: z.array(z.string()).default([]),
-  allowUnsafeSkipPermissions: z.boolean().default(false),
+  // Deprecated: retained only for parentless/admin compatibility parsing.
+  allowUnsafeSkipPermissions: z.boolean(),
   maxRunMs: z.number().min(60_000).max(2_147_483_647).default(2 * 60 * 60_000),
   watchdogMarginMs: z.number().min(1_000).max(60 * 60_000).default(60_000),
   disposeGraceMs: z.number().min(100).max(120_000).default(5_000),
@@ -53,7 +61,11 @@ export const Config = z.object({
   defaultModel: z.string().default(''),
   defaultEffort: z.union(['', 'low', 'medium', 'high']).default('high'),
   defaultAgent: z.string().default(''),
-  defaultSandbox: z.boolean().default(true),
+  // Deprecated: use parentlessPermissionMode for parentless/admin calls.
+  defaultSandbox: z.boolean(),
+  parentlessPermissionMode: z.union(['workspace-write', 'danger-full-access']),
+  enforceAgyPermissionEcho: z.boolean(),
+  readOnlyStrategy: z.union(['reject']),
   defaultSupervision: z.union(['off', 'errors', 'milestones', 'verbose']).default('milestones'),
   defaultWakeParent: z.boolean().default(false),
   notifyEveryToolSteps: z.number().step(1).min(1).max(100).default(5),
@@ -90,15 +102,17 @@ class AntigravityProvider {
     if (!parentCwd) throw new Error('Antigravity subagent requires a parent session workspace')
     const task = textBlocksToString(request.prompt)
     const cwd = resolveChildCwd('antigravity-orchestrator', undefined, parentCwd)
-    const run = await this.manager.start({
+    const started = await startAgyAsJob(this.manager.ctx, this.manager, {
       source: 'subagent-provider',
       task,
       cwd,
       parentAgent: request.parent,
       lifetimeSignal: request.signal,
     })
+    const run = started.run
     return withoutUndefined({
       id: run.id,
+      jobId: started.jobId,
       localAgent: undefined,
       result: run.done.then(() => {
         if (run.status === 'completed') {
@@ -135,6 +149,7 @@ export async function apply(ctx, config = {}) {
     loginMethod: resolved.defaultLoginMethod,
     defaultEffort: resolved.defaultEffort,
     defaultAgent: resolved.defaultAgent,
+    parentlessPermissionMode: resolved.parentlessPermissionMode,
     defaultSandbox: resolved.defaultSandbox,
     defaultSupervision: resolved.defaultSupervision,
     defaultWakeParent: resolved.defaultWakeParent,
@@ -200,7 +215,7 @@ export async function apply(ctx, config = {}) {
 function registerTools(ctx, manager, store) {
   ctx.tools.register(defineTool({
     name: 'antigravity_run',
-    description: 'Delegate a coding or analysis task to the official Antigravity CLI. Select an account and AGY model per call. Background mode returns immediately so the parent agent can supervise progress with status/log tools.',
+    description: 'Delegate a coding or analysis task to the official Antigravity CLI. The run inherits the delegating DSH permission snapshot; select an account and AGY model per call. Background mode returns immediately so the parent agent can supervise progress with status/log tools.',
     parameters: {
       task: { type: 'string', required: true, description: 'Self-contained task for Antigravity.' },
       account_id: { type: 'string', description: 'Configured account profile id. Omit to use the configured routing policy.' },
@@ -213,8 +228,6 @@ function registerTools(ctx, manager, store) {
       supervision: { type: 'string', enum: ['off', 'errors', 'milestones', 'verbose'], description: 'How much progress is delivered to the parent Agent.' },
       wake_parent: { type: 'boolean', description: 'Deprecated compatibility flag. Terminal delivery is always automatic; ordinary progress is coalesced.' },
       output_path: { type: 'string', description: 'Optional authorized workspace path for a structured final artifact.' },
-      sandbox: { type: 'boolean', description: 'Use the official AGY terminal sandbox. Defaults to dashboard settings.' },
-      unsafe_skip_permissions: { type: 'boolean', description: 'Dangerous: auto-approve every AGY tool. Rejected unless enabled by plugin config.' },
     },
     output: OBJECT_OUTPUT,
     async execute(args, exec) {
@@ -230,11 +243,9 @@ function registerTools(ctx, manager, store) {
         agent: args.agent,
         cwd: args.cwd,
         printTimeout: args.print_timeout,
-        sandbox: args.sandbox,
         supervision: args.supervision,
         wakeParent: args.wake_parent,
         outputPath: args.output_path,
-        unsafeSkipPermissions: args.unsafe_skip_permissions === true,
         parentAgent: exec.agent,
         lifetimeSignal: background ? undefined : exec.signal,
       }
@@ -263,7 +274,7 @@ function registerTools(ctx, manager, store) {
 
   ctx.tools.register(defineTool({
     name: 'antigravity_followup',
-    description: 'Continue a specific official AGY conversation in a new process using its conversation id.',
+    description: 'Continue a specific official AGY conversation in a new process using its conversation id; the new delegation inherits the current parent DSH permission snapshot.',
     parameters: {
       conversation_id: { type: 'string', required: true, description: 'Conversation id returned by a previous AGY result.' },
       task: { type: 'string', required: true, description: 'Follow-up turn.' },
@@ -274,6 +285,7 @@ function registerTools(ctx, manager, store) {
       background: { type: 'boolean', description: 'Defaults to true.' },
       supervision: { type: 'string', enum: ['off', 'errors', 'milestones', 'verbose'] },
       wake_parent: { type: 'boolean', description: 'Deprecated compatibility flag. Terminal delivery is automatic.' },
+      output_path: { type: 'string', description: 'Optional authorized structured artifact path.' },
     },
     output: OBJECT_OUTPUT,
     async execute(args, exec) {
@@ -281,7 +293,7 @@ function registerTools(ctx, manager, store) {
       if (!args.conversation_id?.trim()) throw new Error('conversation_id is required')
       const known = store.snapshot().conversations[args.conversation_id]
       const background = args.background !== false
-      const run = await manager.start({
+      const request = {
         source: 'model-followup',
         task: args.task,
         conversationId: args.conversation_id,
@@ -291,10 +303,15 @@ function registerTools(ctx, manager, store) {
         cwd: args.cwd || known?.cwd,
         supervision: args.supervision,
         wakeParent: args.wake_parent,
+        outputPath: args.output_path,
         parentAgent: exec.agent,
         lifetimeSignal: background ? undefined : exec.signal,
-      })
-      if (background) return withoutUndefined({ kind: 'background', runId: run.id, conversationId: args.conversation_id, accountId: run.accountId, status: run.status })
+      }
+      const started = background
+        ? await startAgyAsJob(ctx, manager, request)
+        : { run: await manager.start(request), jobId: null, jobsAvailable: false }
+      const run = started.run
+      if (background) return withoutUndefined({ kind: 'background', runId: run.id, jobId: started.jobId, jobsAvailable: started.jobsAvailable, conversationId: args.conversation_id, accountId: run.accountId, status: run.status })
       await run.done
       return withoutUndefined({ kind: 'foreground', ...manager.runSummary(run), response: run.response })
     },
@@ -302,7 +319,7 @@ function registerTools(ctx, manager, store) {
 
   ctx.tools.register(defineTool({
     name: 'antigravity_session_start',
-    description: 'Start a long-lived official AGY stream-json session. The process stays open for serialized antigravity_send turns and is owner-scoped.',
+    description: 'Start a long-lived official AGY stream-json session. The process inherits the delegating DSH permission snapshot, stays open for serialized antigravity_send turns, and is owner-scoped.',
     parameters: {
       account_id: { type: 'string' },
       model: { type: 'string' },
@@ -311,7 +328,6 @@ function registerTools(ctx, manager, store) {
       cwd: { type: 'string' },
       conversation_id: { type: 'string', description: 'Conversation id for cold resume.' },
       idle_timeout_ms: { type: 'number', description: 'Close the idle session after this many milliseconds.' },
-      sandbox: { type: 'boolean' },
     },
     output: OBJECT_OUTPUT,
     async execute(args, exec) {
@@ -325,7 +341,6 @@ function registerTools(ctx, manager, store) {
         cwd: args.cwd,
         conversationId: args.conversation_id,
         idleTimeoutMs: args.idle_timeout_ms,
-        sandbox: args.sandbox,
         parentAgent: exec.agent,
       }) })
     },
@@ -545,7 +560,11 @@ function resolveConfig(config) {
     defaultModel: config.defaultModel ?? '',
     defaultEffort: config.defaultEffort ?? 'high',
     defaultAgent: config.defaultAgent ?? '',
-    defaultSandbox: config.defaultSandbox ?? true,
+    defaultSandbox: config.defaultSandbox,
+    parentlessPermissionMode: config.parentlessPermissionMode
+      ?? (config.defaultSandbox === false ? 'danger-full-access' : 'workspace-write'),
+    enforceAgyPermissionEcho: config.enforceAgyPermissionEcho ?? true,
+    readOnlyStrategy: config.readOnlyStrategy ?? 'reject',
     defaultSupervision: config.defaultSupervision ?? 'milestones',
     defaultWakeParent: config.defaultWakeParent ?? false,
     notifyEveryToolSteps: config.notifyEveryToolSteps ?? 5,

@@ -74,10 +74,7 @@
               <label class="field"><span>Effort</span><select name="effort"><option value="">默认</option><option>low</option><option>medium</option><option>high</option></select></label>
               <label class="field"><span>Agent</span><input name="agent" placeholder="可选：agy agents 中的名称"></label>
               <label class="field field-span-2"><span>工作目录</span><input name="cwd" placeholder="默认使用 DSH 启动目录；需位于允许根目录内"></label>
-              <div class="field field-span-2 inline-options">
-                <label class="check"><input type="checkbox" name="sandbox" checked><span>启用终端沙箱</span></label>
-                <label class="check"><input type="checkbox" name="unsafe"><span>跳过全部权限（危险）</span></label>
-              </div>
+              <p class="field field-span-2 muted">权限来自委派父 Agent 的 DSH 快照；无父 Agent 的控制台运行使用“设置”中的 parentless fallback。</p>
               <div class="form-actions field-span-2"><button type="submit" class="primary-button">启动后台任务</button><span class="muted">主 Agent 可通过运行 ID 监督、查询和取消。</span></div>
             </form>
           </article>
@@ -134,7 +131,7 @@
                   <label class="field"><span>每 N 个工具步骤报告</span><input name="notifyEveryToolSteps" type="number" min="1" max="100"></label>
                   <label class="field"><span>打印超时</span><input name="printTimeout" placeholder="30m"></label>
                   <div class="field field-span-2 inline-options">
-                    <label class="check"><input type="checkbox" name="defaultSandbox"><span>默认启用沙箱</span></label>
+                    <label class="field"><span>无父 Agent 运行权限</span><select name="parentlessPermissionMode"><option value="workspace-write">workspace-write（工作区写入）</option><option value="danger-full-access">danger-full-access（完全访问）</option></select><small>父 Agent 委派始终继承 DSH 权限快照，不读取此 fallback。</small></label>
                     <label class="check"><input type="checkbox" name="defaultWakeParent"><span>主动唤醒父 Agent 监督</span></label>
                     <label class="check"><input type="checkbox" name="persistPrompts"><span>完整保存任务 Prompt 到日志</span></label>
                   </div>
@@ -233,7 +230,7 @@
         <label class="field"><span>Agent</span><input name="agent"></label>
         <label class="field field-span-2"><span>工作目录</span><input name="cwd"></label>
         <label class="field field-span-2"><span>续接 Conversation ID</span><input name="conversationId"></label>
-        <div class="field field-span-2 inline-options"><label class="check"><input type="checkbox" name="sandbox" checked><span>启用沙箱</span></label><label class="check"><input type="checkbox" name="unsafe"><span>危险：自动批准所有工具</span></label></div>
+        <p class="field field-span-2 muted">权限来自委派父 Agent 的 DSH 快照；无父 Agent 的控制台运行使用“设置”中的 parentless fallback。</p>
       </div>
       <footer><button type="button" class="secondary-button" data-close-dialog>取消</button><button type="submit" value="default" class="primary-button">启动</button></footer>
     </form>

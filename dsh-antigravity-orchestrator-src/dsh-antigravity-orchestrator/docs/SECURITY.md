@@ -27,13 +27,16 @@ use the protected environment map or a trusted wrapper's own configuration.
 
 ## Permissions
 
-The default is:
+Parent-owned AGY runs use a delegation-time snapshot from the DSH `sandboxPolicy` and `approval` services. The snapshot is immutable for the lifetime of the run or persistent session. Standard translations are:
 
-- AGY terminal sandbox enabled;
-- no `--dangerously-skip-permissions`;
-- official AGY permission rules remain authoritative.
+- `danger-full-access`: no `--sandbox`, exactly one `--dangerously-skip-permissions`, and an AGY `init.permission_mode` of `always-proceed`;
+- `workspace-write`: exactly one `--sandbox`, no bypass flag, and a confined AGY permission mode;
+- `read-only`: fail before process creation with `AGY_DSH_READ_ONLY_UNSUPPORTED`;
+- any other sandbox/approval tuple: fail closed with `AGY_DSH_CUSTOM_PERMISSION_UNSUPPORTED`.
 
-The unsafe flag is rejected unless the DSH plugin row explicitly sets `allowUnsafeSkipPermissions: true`.
+Model-facing tools expose no permission selectors. Legacy `sandbox` and `unsafe_skip_permissions` values are accepted only at the non-model parentless/admin compatibility boundary, where widening still requires the explicitly deprecated `allowUnsafeSkipPermissions` gate. They are rejected for a parent-owned snapshot. A parent permission switch never mutates an existing child; a new delegation is required.
+
+Run, session, final, metadata, and dashboard projections carry only safe permission facts (`source`, DSH modes, workspace root, session id, translation booleans, AGY echo, and capture time). Credentials, environment values, complete argv, and permission request payloads are never persisted in this field.
 
 ## Dashboard
 

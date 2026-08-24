@@ -230,7 +230,6 @@ export class RunLedger {
     return new Promise((resolve, reject) => {
       const waiter = { sinceEvent, resolve: settle, reject: fail }
       const timer = setTimeout(() => settle({ reason: 'timeout', eventSeq: this.state.eventSeq }), timeoutMs)
-      timer.unref?.()
       const onAbort = () => fail(signal.reason ?? abortError())
       const cleanup = () => {
         clearTimeout(timer)

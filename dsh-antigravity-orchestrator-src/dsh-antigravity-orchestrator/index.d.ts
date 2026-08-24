@@ -2,7 +2,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type Schema from '@deepseek-ai/schemastery'
 
 export declare const name = "antigravity-orchestrator"
-export declare const inject: readonly ["subagents", "subprocess", "tools", "agents"]
+export declare const inject: readonly ["subagents", "subprocess", "tools", "agents", "sandboxPolicy", "approval"]
 
 export interface Config {
   providerName?: string
@@ -16,6 +16,7 @@ export interface Config {
   rejectUnauthenticatedRemote?: boolean
   allowArbitraryCwd?: boolean
   allowedRoots?: string[]
+  /** @deprecated Only used by parentless/admin compatibility callers. */
   allowUnsafeSkipPermissions?: boolean
   maxRunMs?: number
   watchdogMarginMs?: number
@@ -30,7 +31,11 @@ export interface Config {
   defaultModel?: string
   defaultEffort?: "" | "low" | "medium" | "high"
   defaultAgent?: string
+  /** @deprecated Use parentlessPermissionMode. Parent-owned runs ignore this field. */
   defaultSandbox?: boolean
+  parentlessPermissionMode?: "workspace-write" | "danger-full-access"
+  enforceAgyPermissionEcho?: boolean
+  readOnlyStrategy?: "reject"
   defaultSupervision?: "off" | "errors" | "milestones" | "verbose"
   defaultWakeParent?: boolean
   notifyEveryToolSteps?: number

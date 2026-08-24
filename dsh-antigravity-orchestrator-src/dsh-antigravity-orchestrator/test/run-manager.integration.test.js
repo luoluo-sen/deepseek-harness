@@ -48,6 +48,20 @@ function owner(id) {
   }
 }
 
+function permissionRuntime(mode = 'workspace-write', approval = 'ask') {
+  return {
+    sandboxPolicy: {
+      resolve({ session }) {
+        return { mode, workspaceRoot: session.header.cwd, sessionId: session.id }
+      },
+    },
+    approval: {
+      config: { policy: approval },
+      overrideOf() { return approval },
+    },
+  }
+}
+
 test('RunManager persists an owner-scoped ledger and settles a real fake AGY process', async () => {
   const stateDir = await mkdtemp(resolve(tmpdir(), 'agy-manager-integration-'))
   try {
@@ -62,7 +76,7 @@ test('RunManager persists an owner-scoped ledger and settles a real fake AGY pro
     })
     await store.updateSettings({ defaultAccountId: 'fake', rotationMode: 'manual' })
     const cwd = process.cwd()
-    const manager = await new RunManager({ subprocess: subprocessRuntime(), logger: { warn() {} } }, store, {
+    const manager = await new RunManager({ subprocess: subprocessRuntime(), logger: { warn() {} }, ...permissionRuntime() }, store, {
       stateDir,
       allowedRoots: [stateDir, process.cwd()],
       maxEventMemory: 1_000,
@@ -71,7 +85,7 @@ test('RunManager persists an owner-scoped ledger and settles a real fake AGY pro
       disposeGraceMs: 1_000,
       maxRunMs: 60_000,
       watchdogMarginMs: 1_000,
-      defaultSandbox: true,
+      parentlessPermissionMode: 'workspace-write',
     }).init()
     const firstOwner = owner('a')
     const prepared = await manager.prepare({ task: 'prepare only', accountId: 'fake', cwd, parentAgent: firstOwner, supervision: 'off' })
@@ -118,7 +132,7 @@ test('RunManager reuses one official stream-json process for two serialized sess
     })
     await store.updateSettings({ defaultAccountId: 'persistent', rotationMode: 'manual' })
     const cwd = process.cwd()
-    const manager = await new RunManager({ subprocess: subprocessRuntime(), logger: { warn() {} } }, store, {
+    const manager = await new RunManager({ subprocess: subprocessRuntime(), logger: { warn() {} }, ...permissionRuntime() }, store, {
       stateDir,
       allowedRoots: [stateDir, process.cwd()],
       maxEventMemory: 1_000,
@@ -157,7 +171,7 @@ test('failed AGY protocol output remains visible as failed-with-output', async (
     const store = await new StateStore(stateDir, { defaultRotationMode: 'manual' }).init()
     await store.upsertAccount({ id: 'failed', label: 'Failed Fake AGY', command: process.execPath, commandArgs: [fakeAgy], runArgs: [], env: { E2E_ACCOUNT_ID: 'failed', E2E_FAILURE_WITH_OUTPUT: '1' } })
     await store.updateSettings({ defaultAccountId: 'failed', rotationMode: 'manual' })
-    const manager = await new RunManager({ subprocess: subprocessRuntime(), logger: { warn() {} } }, store, { stateDir, allowedRoots: [stateDir, process.cwd()], maxRunMs: 60_000, watchdogMarginMs: 1_000, disposeGraceMs: 1_000 }).init()
+    const manager = await new RunManager({ subprocess: subprocessRuntime(), logger: { warn() {} }, ...permissionRuntime() }, store, { stateDir, allowedRoots: [stateDir, process.cwd()], maxRunMs: 60_000, watchdogMarginMs: 1_000, disposeGraceMs: 1_000 }).init()
     const run = await manager.start({ task: 'failure output', accountId: 'failed', cwd: process.cwd(), parentAgent: owner('failed-output'), supervision: 'off' })
     const summary = await run.done
     assert.equal(summary.status, 'failed')
@@ -184,6 +198,24 @@ test('restart reconciliation converts persisted active runs to orphaned without 
     assert.equal(manager.activeCounts().size, 0)
     const ledger = await readFile(resolve(logDir, 'run-ledger.ndjson'), 'utf8')
     assert.match(ledger, /restart-reconciliation/)
+    await manager.dispose()
+  } finally {
+    await rm(stateDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
+  }
+})
+
+test('never-exit AGY is canceled with no live process, waiter, subscriber, or ledger writer', async () => {
+  const stateDir = await mkdtemp(resolve(tmpdir(), 'agy-never-exit-'))
+  try {
+    const store = await new StateStore(stateDir, { defaultRotationMode: 'manual' }).init()
+    await store.upsertAccount({ id: 'never', label: 'Never Fake AGY', command: process.execPath, commandArgs: [fakeAgy], runArgs: [], env: { E2E_ACCOUNT_ID: 'never', E2E_NEVER_EXIT: '1' } })
+    await store.updateSettings({ defaultAccountId: 'never', rotationMode: 'manual' })
+    const manager = await new RunManager({ subprocess: subprocessRuntime(), logger: { warn() {} }, ...permissionRuntime() }, store, { stateDir, allowedRoots: [stateDir, process.cwd()], maxRunMs: 60_000, watchdogMarginMs: 1_000, disposeGraceMs: 1_000 }).init()
+    const run = await manager.start({ task: 'never exit', accountId: 'never', cwd: process.cwd(), parentAgent: owner('never'), supervision: 'off' })
+    await new Promise(resolve => setTimeout(resolve, 100))
+    const canceled = await manager.cancel(run.id, owner('never'))
+    assert.equal(canceled.status, 'canceled')
+    assert.deepEqual(manager.resourceCounts(), { waiters: 0, subscribers: 0, pendingWrites: 0, activeProcesses: 0 })
     await manager.dispose()
   } finally {
     await rm(stateDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })

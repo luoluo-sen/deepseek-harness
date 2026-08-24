@@ -72,6 +72,25 @@ official agy CLI
 
 账号参数不能覆盖插件拥有的 `--input-format`、`--output-format`、`--conversation`、`--model`、`--sandbox` 或 `--dangerously-skip-permissions` 等关键标志；凭据形参数也会被拒绝。秘密应放入受保护的 `env` 字段或包装器自身的安全配置。插件同时拒绝 `GOOGLE_GEMINI_BASE_URL`，不会配置自定义模型端点。
 
+### DSH 父权限继承
+
+父 Agent 委派 AGY 时，插件在 `RunManager.prepare()` 的第一次 `await` 之前同步捕获：
+
+```text
+ctx.sandboxPolicy.resolve({ session: parentAgent.session })
+ctx.approval.overrideOf(parentAgent.session) ?? ctx.approval.config.policy
+```
+
+这份不可变快照是唯一权限事实源：
+
+| DSH 有效模式 | AGY 启动参数 | 结果 |
+|---|---|---|
+| `danger-full-access` | 不传 `--sandbox`，只传一次 `--dangerously-skip-permissions` | AGY 必须回显 `always-proceed` |
+| `workspace-write` | 只传一次 `--sandbox`，不传 bypass | AGY 必须回显受限模式 |
+| `read-only` | 不创建进程，返回 `AGY_DSH_READ_ONLY_UNSUPPORTED` | fail closed |
+
+父权限之后的切换不会影响已运行的任务或持久 Session；取消并重新委派后才会取得新快照。摘要和控制台只展示安全权限事实，不保存凭据或未经脱敏的敏感命令参数。无父 Agent 的控制台/管理调用使用 `parentlessPermissionMode` fallback。
+
 > 重要：AGY 官方认证使用操作系统原生安全钥匙串。改变 `HOME` 可以隔离普通配置文件，但不保证隔离系统钥匙串。需要可靠的多账号隔离时，请使用不同操作系统用户，或者给每个 Profile 配置你自己维护的包装器命令。
 
 ### 中国大陆代理环境
@@ -181,7 +200,7 @@ agy --version
 ### 2. 安装预构建插件包
 
 ```sh
-dsh plugin --profile web add ./dsh-antigravity-orchestrator-0.6.6.tgz
+dsh plugin --profile web add ./dsh-antigravity-orchestrator-0.6.9.tgz
 dsh --profile web
 ```
 
@@ -220,10 +239,9 @@ http://127.0.0.1:3080/agy
     allowedRoots:
       - /path/to/projects
 
-    # 默认拒绝 --dangerously-skip-permissions。
-    allowUnsafeSkipPermissions: false
-
-    defaultSandbox: true
+    # 仅用于没有父 Agent 的控制台/管理调用；父 Agent 委派始终继承 DSH 快照。
+    parentlessPermissionMode: workspace-write
+    enforceAgyPermissionEcho: true
     defaultSupervision: milestones
     defaultWakeParent: false  # 废弃兼容字段；终态投递始终由 Run/Job 所有权保证
     notifyEveryToolSteps: 5
@@ -263,7 +281,7 @@ ctx.subagents provider = antigravity
 
 | 工具 | 用途 |
 |---|---|
-| `antigravity_run` | 新建任务；按调用选择账号、模型、effort、agent、目录、沙箱、监督模式和父 Agent 唤醒策略 |
+| `antigravity_run` | 新建任务；按调用选择账号、模型、effort、agent、目录、监督模式和父 Agent 唤醒策略；权限继承父 DSH 快照 |
 | `antigravity_followup` | 用 `conversation_id` 续接官方 AGY 对话 |
 | `antigravity_status` | 查看一个运行或列出运行，包含实时/最终 Token、时延、TPS 和调用序列 |
 | `antigravity_usage` | 按 24h/自定义时窗、账号或模型汇总保留运行的 Token 与派生吞吐 |
@@ -313,19 +331,7 @@ runs/<run-id>/antigravity-run-<run-id>.zip
 
 ## 权限建议
 
-默认使用：
-
-```text
---sandbox
-```
-
-且不会传入：
-
-```text
---dangerously-skip-permissions
-```
-
-建议在各账号对应的 AGY 设置中使用细粒度权限规则，例如只允许构建、测试、Git 状态和工作区写入。只有在完全理解风险后，才在插件配置中开启 `allowUnsafeSkipPermissions` 并由每次调用显式要求。
+父 Agent 运行不再接受模型传入的 `sandbox` / `unsafe_skip_permissions` 参数，也不读取账号或仪表盘默认值；这些旧字段在 parentless/admin 的兼容边界只用于迁移，不能覆盖父快照。请通过 DSH 的 `sandbox/mode` 与 `approval/policy` 设置权限。`read-only` 会在 AGY 启动前明确拒绝，而不会被猜测成 AGY `--sandbox`。
 
 ## 验证状态
 

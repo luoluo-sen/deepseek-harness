@@ -12,7 +12,7 @@ It provides:
 - multiple account profiles with optional HOME/XDG isolation and wrapper commands;
 - manual, healthy round-robin, or least-recently-used account selection;
 - standard HTTP/SOCKS proxy environment variables;
-- per-run AGY model, effort, agent, sandbox, and timeout selection;
+- per-run AGY model, effort, agent, and timeout selection; parent-owned runs inherit the DSH permission snapshot;
 - live NDJSON telemetry, bounded parent-Agent supervision, optional active parent wake/steering, and complete ZIP logs;
 - a same-origin dashboard under `/agy` when `ctx.webServer` is available;
 - Cordis-scoped hot unload and complete child-process cleanup.
@@ -32,7 +32,7 @@ The dashboard automatically selects Google OAuth, exposes the CLI authorization 
 Install the official `agy` CLI first, then:
 
 ```sh
-dsh plugin --profile web add ./dsh-antigravity-orchestrator-0.6.6.tgz
+dsh plugin --profile web add ./dsh-antigravity-orchestrator-0.6.9.tgz
 dsh --profile web
 ```
 
@@ -70,8 +70,9 @@ After installing the bundle, target its existing row in the profile `cordis.patc
     allowArbitraryCwd: false
     allowedRoots:
       - /path/to/projects
-    allowUnsafeSkipPermissions: false
-    defaultSandbox: true
+    # Parent-owned runs always inherit DSH. This fallback is for dashboard/admin calls without a parent Agent.
+    parentlessPermissionMode: workspace-write
+    enforceAgyPermissionEcho: true
     defaultSupervision: milestones
     defaultWakeParent: false
     printTimeout: 30m
@@ -84,6 +85,10 @@ Run state is authoritative in the normalized append-only RunLedger. When DSH Job
 Use `output_path` only for an explicitly authorized structured deliverable. The host passes a bounded JSON Schema to AGY, validates `artifact_content`, and atomically replaces the target. Failed runs retain usable response/artifact data as `failed-with-output` without overwriting the formal target.
 
 Persistent multi-turn work uses `antigravity_session_start`, `antigravity_send`, `antigravity_session_status`, `antigravity_session_close`, and `antigravity_cancel_turn`. Each session has one outstanding serialized turn; Session, Conversation, Run, and Job IDs are distinct.
+
+### Permission inheritance
+
+Every parent-owned run captures `ctx.sandboxPolicy.resolve({ session: parentAgent.session })` and the effective `ctx.approval` policy before the first asynchronous preparation step. The immutable snapshot is translated as follows: `danger-full-access` becomes one `--dangerously-skip-permissions` flag (and no `--sandbox`); `workspace-write` becomes one `--sandbox` flag (and no bypass); `read-only` and non-standard sandbox/approval tuples fail before AGY process creation. A later parent switch never mutates an existing run or persistent session; cancel and delegate again to obtain a new snapshot. Safe permission facts are included in run/session summaries, while credentials and raw sensitive argv are excluded.
 
 ## Multi-account caveat
 

@@ -1,6 +1,6 @@
 {
   "name": "dsh-antigravity-orchestrator",
-  "version": "0.6.6",
+  "version": "0.6.9",
   "description": "Official AGY CLI subagent provider with account routing, browser login, quota and token/TPS telemetry, proxy pool, dashboard, and full-log export for DeepSeek Harness",
   "type": "module",
   "main": "./index.js",
@@ -46,14 +46,16 @@
     "@deepseek-ai/dsh-llm": ">=0.1.1-rc.2 <0.3.0",
     "@deepseek-ai/dsh-subagent": ">=0.1.1-rc.2 <0.3.0",
     "@deepseek-ai/dsh-subprocess": ">=0.1.1-rc.2 <0.3.0",
-    "@deepseek-ai/dsh-tools": ">=0.1.1-rc.2 <0.3.0"
+    "@deepseek-ai/dsh-tools": ">=0.1.1-rc.2 <0.3.0",
+    "@deepseek-ai/dsh-sandbox-policy": ">=0.1.1-rc.2 <0.3.0",
+    "@deepseek-ai/dsh-user-approval": ">=0.1.1-rc.2 <0.3.0"
   },
   "dependencies": {
     "@deepseek-ai/schemastery": "^3.18.1",
     "proxy-agent": "^6.5.0"
   },
   "scripts": {
-    "test": "node --test test/core.test.js test/artifact-delivery.test.js test/run-manager.integration.test.js test/jobs-bridge.test.js test/agy-session.test.js test/jobs-real.integration.test.js test/supervision.test.js test/race.test.js",
+    "test": "node --test test/core.test.js test/artifact-delivery.test.js test/run-manager.integration.test.js test/permission-inheritance.integration.test.js test/jobs-bridge.test.js test/agy-session.test.js test/jobs-real.integration.test.js test/supervision.test.js test/race.test.js",
     "check": "node --check index.js && node --check lib/agy-session.js && node --check lib/artifact-delivery.js && node --check lib/http.js && node --check lib/job-bridge.js && node --check lib/messages.js && node --check lib/metrics.js && node --check lib/parent-digest.js && node --check lib/quota.js && node --check lib/run-ledger.js && node --check lib/run-state.js && node --check lib/runner.js && node --check lib/state.js && node --check lib/supervision.js && node --check lib/utils.js && node --check lib/zip.js && node --check ui/app.js",
     "e2e": "node e2e/run.mjs && node e2e/quota-client.mjs && node e2e/metrics-replay.mjs"
   },

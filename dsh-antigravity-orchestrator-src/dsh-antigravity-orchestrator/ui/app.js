@@ -228,7 +228,7 @@ function renderRuns() {
     return
   }
   body.innerHTML = runs.map(run => `<tr>
-    <td><span class="badge ${attr(run.outcomeClass || run.status)}">${esc(run.outcomeClass || run.status)}</span>${run.orphaned ? '<small class="run-warning">orphaned</small>' : ''}</td>
+    <td><span class="badge ${attr(run.outcomeClass || run.status)}">${esc(run.outcomeClass || run.status)}</span>${run.status === 'orphaned' ? '<small class="run-warning">orphaned</small>' : ''}</td>
     <td><strong>${esc(shortId(run.id))}</strong><small>${esc(run.source || 'tool')} ${run.jobId ? `· job ${esc(shortId(run.jobId))}` : ''} ${run.conversationId ? `· conv ${esc(shortId(run.conversationId))}` : ''}</small></td>
     <td><strong>${esc(run.accountLabel || run.accountId)}</strong><small>${esc(run.model || 'CLI default')} ${run.effort ? `· ${esc(run.effort)}` : ''}</small></td>
     <td><strong>${esc(run.toolStepCount || 0)} tools · ${esc(run.metrics?.calls?.model || 0)} model</strong><small>${esc(formatTokens(run.metrics?.usage?.outputTokens || 0))} out · ${esc(formatRate(run.metrics?.throughput?.outputTps))}${run.partialOutputAvailable ? ' · output available' : ''}</small></td>
@@ -595,14 +595,11 @@ async function submitRun(form) {
     agent: data.get('agent') || undefined,
     cwd: data.get('cwd') || undefined,
     conversationId: data.get('conversationId') || undefined,
-    sandbox: data.get('sandbox') === 'on',
-    unsafeSkipPermissions: data.get('unsafe') === 'on',
     supervision: 'off',
   }
   const result = await api('/api/runs', { method: 'POST', body })
   toast(`任务已启动：${shortId(result.run.id)}`)
   form.reset()
-  form.elements.sandbox.checked = true
   if ($('#runDialog').open) $('#runDialog').close()
   await refreshAll()
   openRunDetail(result.run.id)
@@ -622,6 +619,7 @@ async function openRunDetail(id) {
 }
 
 function renderRunDetailSummary(run) {
+  const permission = run.permission || {}
   $('#runDetailSummary').innerHTML = [
     ['状态', `<span class="badge ${attr(run.outcomeClass || run.status)}">${esc(run.outcomeClass || run.status)}</span>${run.status === 'failed' && run.partialOutputAvailable ? '<small class="run-warning">failed-with-output / output available</small>' : ''}`],
     ['账号', esc(run.accountLabel || run.accountId)],
@@ -630,6 +628,7 @@ function renderRunDetailSummary(run) {
     ['Job', esc(run.jobId || '未挂载')],
     ['Conversation', esc(run.conversationId || '未返回')],
     ['Owner Session', esc(run.ownerSessionId ? shortId(run.ownerSessionId) : '未绑定')],
+    ['权限快照', esc(`${permission.source || 'legacy-unknown'} · ${permission.dshSandboxMode || 'unknown'}${permission.agyPermissionMode ? ` · AGY ${permission.agyPermissionMode}` : ''}`)],
     ['事件', `#${esc(run.eventSeq || 0)} · ${run.lastEventAt ? esc(relativeTime(run.lastEventAt)) : '暂无'}`],
   ].map(([label, value]) => `<div class="detail-stat"><span>${label}</span><strong>${value}</strong></div>`).join('')
   renderRunMetrics(run.metrics)

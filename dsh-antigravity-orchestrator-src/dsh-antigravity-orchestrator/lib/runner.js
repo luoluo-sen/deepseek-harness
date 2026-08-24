@@ -37,22 +37,20 @@ import { hasUsableOutput, isTerminalRunStatus, outcomeClass } from './run-state.
 import { deliverStructuredArtifact, prepareArtifactDelivery } from './artifact-delivery.js'
 import { SupervisionBroker } from './supervision.js'
 import { AgySessionBroker } from './agy-session.js'
+import {
+  appendAgyPermissionFlags,
+  assertNoParentPermissionOverride,
+  captureParentPermission,
+  parentlessPermission,
+  translateParentPermission,
+  UnsupportedDelegatedPermissionError,
+  verifyAgyPermissionEcho,
+} from './dsh-permission-policy.js'
 
 const AUTH_PATTERN = /(authentication required|not authenticated|login required|sign[ -]?in required|please authenticate)/i
 const QUOTA_PATTERN = /(^|\D)(429)(\D|$)|quota|rate[ -]?limit|resource[_ -]?exhausted|credits? exhausted|usage limit/i
 const TERMINAL_SUCCESS = new Set(['SUCCESS'])
 const TERMINAL_CANCEL = new Set(['CANCELED', 'INTERRUPTED'])
-
-function createPluginMessage(text) {
-  const content = Object.freeze([Object.freeze({ type: 'text', text: String(text) })])
-  const source = Object.freeze({ kind: 'plugin', plugin: 'dsh-antigravity-orchestrator' })
-  return Object.freeze({
-    id: randomUUID(),
-    role: 'user',
-    content,
-    source,
-  })
-}
 
 export class RunManager {
   constructor(ctx, store, config) {
@@ -115,6 +113,7 @@ export class RunManager {
       })
       const run = {
         ...summary,
+        permission: summary.permission ?? { source: 'legacy-unknown' },
         source: summary.source || 'archived',
         accountLabel: summary.accountLabel || summary.accountId,
         response: summary.responsePreview || '',
@@ -262,8 +261,10 @@ export class RunManager {
     const settings = this.store.getSettings()
     const defaultProfile = settings.defaultProxyProfileId ? this.store.getProxyProfile(settings.defaultProxyProfileId) : undefined
     const runtimeProxy = proxyProfileUrl(defaultProfile) || this.config.defaultProxy
+    const snapshot = this.store.publicSnapshot(this.activeCounts(), this.config.defaultProxy)
     return withoutUndefined({
-      ...this.store.publicSnapshot(this.activeCounts(), this.config.defaultProxy),
+      ...snapshot,
+      recentRuns: this.listRuns().slice(0, 100),
       dashboardUrl: this.dashboardUrl(),
       runtime: {
         activeRuns: [...this.runs.values()].filter(run => ['starting', 'running'].includes(run.status)).length,
@@ -306,6 +307,7 @@ export class RunManager {
       model: run.model,
       effort: run.effort,
       agent: run.agent,
+      permission: run.permission ?? { source: 'legacy-unknown' },
       ownerSessionId: state.ownerSessionId,
       ownerAgentId: state.ownerAgentId,
       taskLabel: state.taskLabel,
@@ -351,10 +353,23 @@ export class RunManager {
   }
 
   async prepare(options) {
+    const delegatedSnapshot = options.parentAgent
+      ? captureParentPermission(this.ctx, options.parentAgent)
+      : undefined
+    assertNoParentPermissionOverride(delegatedSnapshot, {
+      sandbox: options.sandbox,
+      unsafeSkipPermissions: options.unsafeSkipPermissions,
+    })
+    const delegatedPermission = delegatedSnapshot
+      ? translateParentPermission(delegatedSnapshot)
+      : undefined
+
     await this.archiveHydration
     if (this.disposed) throw new Error('Antigravity orchestrator is disposing')
     if (!options.task?.trim()) throw new Error('Antigravity task must be non-empty')
-    const account = await this.store.selectAccount(options.accountId)
+    const account = this.store.previewAccount
+      ? this.store.previewAccount(options.accountId)
+      : await this.store.selectAccount(options.accountId)
     const parentCwd = options.parentAgent?.session?.header?.cwd
     const cwd = assertAllowedCwd(options.cwd, parentCwd, this.config)
     const settings = this.store.getSettings()
@@ -362,15 +377,18 @@ export class RunManager {
     const effort = String(options.effort ?? account.defaultEffort ?? settings.defaultEffort ?? '').trim()
     const agent = String(options.agent ?? account.defaultAgent ?? settings.defaultAgent ?? '').trim()
     const printTimeout = String(options.printTimeout ?? settings.printTimeout ?? '30m').trim()
-    const sandbox = options.sandbox ?? settings.defaultSandbox ?? true
     const supervision = options.supervision ?? settings.defaultSupervision ?? 'milestones'
     const wakeParent = options.wakeParent ?? settings.defaultWakeParent ?? false
-    const unsafeSkipPermissions = options.unsafeSkipPermissions === true
+    const permission = delegatedPermission ?? resolveParentlessPermission({
+      options,
+      settings,
+      config: this.config,
+      cwd,
+    })
+    const sandbox = permission.agySandbox
+    const unsafeSkipPermissions = permission.agySkipPermissions
     if (!['', 'low', 'medium', 'high'].includes(effort)) throw new Error('effort must be low, medium, high, or blank')
     if (!['off', 'errors', 'milestones', 'verbose'].includes(supervision)) throw new Error('invalid supervision mode')
-    if (unsafeSkipPermissions && !this.config.allowUnsafeSkipPermissions) {
-      throw new Error('unsafe permission bypass is disabled by plugin configuration')
-    }
     const artifactDelivery = prepareArtifactDelivery({ outputPath: options.outputPath, parentCwd, config: this.config })
     const effectiveTask = [settings.taskPreamble, options.task.trim(), artifactDelivery?.prompt, settings.taskSuffix]
       .filter(Boolean).join('\n\n')
@@ -395,14 +413,14 @@ export class RunManager {
       effort,
       agent,
       printTimeout,
-      sandbox,
-      unsafeSkipPermissions,
+      permission,
       jsonSchema: artifactDelivery?.resultSchemaJson,
     })
     return Object.freeze({
       id,
       source: options.source || 'tool',
       account,
+      explicitAccount: options.accountId !== undefined,
       accountId: account.id,
       accountLabel: account.label,
       cwd,
@@ -411,6 +429,7 @@ export class RunManager {
       effort,
       agent,
       printTimeout,
+      permission,
       sandbox,
       unsafeSkipPermissions,
       supervision,
@@ -462,6 +481,7 @@ export class RunManager {
       effort: prepared.effort,
       agent: prepared.agent,
       printTimeout: prepared.printTimeout,
+      permission: prepared.permission,
       sandbox: prepared.sandbox,
       unsafeSkipPermissions: prepared.unsafeSkipPermissions,
       supervision: prepared.supervision,
@@ -495,6 +515,10 @@ export class RunManager {
     }
     attachLedgerProjection(run)
     this.runs.set(run.id, run)
+    const selectionCommit = this.store.commitAccountSelection?.(prepared.accountId, !prepared.explicitAccount)
+    if (selectionCommit) void selectionCommit.catch(error => {
+      this.ctx.logger?.warn?.(`Antigravity account selection commit failed for ${run.id}: ${errorMessage(error)}`)
+    })
     mkdirSync(run.logDir, { recursive: true, mode: 0o700 })
     if (prepared.persistPrompts) writeFileSync(run.files.prompt, prepared.task, { mode: 0o600 })
     this.emit(run, { kind: 'lifecycle', status: 'starting', source: 'run-created', time: startedAt }, {
@@ -619,10 +643,16 @@ export class RunManager {
   }
 
   async startSession(options) {
-    await this.archiveHydration
     if (!options?.parentAgent) throw new Error('persistent AGY session requires an owner agent')
     const prepared = await this.prepare({ ...options, task: options.task || 'persistent AGY session', jobsExpected: false })
     const sessionId = randomUUID()
+    let resolvePermission
+    let rejectPermission
+    const permissionReady = new Promise((resolve, reject) => {
+      resolvePermission = resolve
+      rejectPermission = reject
+    })
+    permissionReady.catch(() => {})
     const session = {
       id: sessionId,
       ownerSessionId: this.ownerSessionId(options.parentAgent),
@@ -636,6 +666,11 @@ export class RunManager {
       turnRuns: new Map(),
       broker: undefined,
       prepared,
+      permission: prepared.permission,
+      permissionReady,
+      resolvePermission,
+      rejectPermission,
+      permissionError: undefined,
     }
     const broker = new AgySessionBroker(spec => this.ctx.subprocess.spawn(spec), {
       sessionId,
@@ -653,11 +688,38 @@ export class RunManager {
     session.broker = broker
     broker.start()
     this.sessions.set(sessionId, session)
+    await this.waitForSessionPermission(session)
     return this.sessionSummary(session)
+  }
+
+  async waitForSessionPermission(session) {
+    const timeoutMs = Math.max(1_000, Number(this.config.maxStatusWaitMs) || 600_000)
+    let timer
+    try {
+      await Promise.race([
+        session.permissionReady,
+        new Promise((_, reject) => {
+          timer = setTimeout(() => {
+            const error = new Error('AGY session did not report init permission_mode before the startup deadline')
+            error.code = 'AGY_PERMISSION_ECHO_TIMEOUT'
+            reject(error)
+          }, timeoutMs)
+          timer.unref?.()
+        }),
+      ])
+    } catch (error) {
+      session.permissionError = error
+      await session.broker?.terminate(error).catch(() => {})
+      this.sessions.delete(session.id)
+      throw error
+    } finally {
+      clearTimeout(timer)
+    }
   }
 
   async prepareSessionTurn(sessionId, task, owner) {
     const session = this.expectSessionOwned(sessionId, owner)
+    await session.permissionReady
     if (!String(task).trim()) throw new Error('AGY session task must be non-empty')
     return Object.freeze({ session, sessionId: String(sessionId), task: String(task), owner })
   }
@@ -738,6 +800,15 @@ export class RunManager {
       accountLabel: session.accountLabel,
       cwd: session.cwd,
       model: session.model,
+      effort: session.effort,
+      agent: session.agent,
+      permission: session.permission ?? { source: 'legacy-unknown' },
+      permissionError: session.permissionError
+        ? {
+            code: session.permissionError.code,
+            message: boundedText(session.permissionError.message, 500),
+          }
+        : undefined,
       conversationId: session.broker.conversationId || null,
       state: session.broker.state,
       turnId: session.broker.turnState?.id || null,
@@ -769,11 +840,12 @@ export class RunManager {
       accountLabel: session.accountLabel,
       cwd: session.cwd,
       model: session.model,
-      effort: session.prepared.effort,
+      effort: session.effort,
       agent: session.agent,
       printTimeout: session.prepared.printTimeout,
-      sandbox: session.prepared.sandbox,
-      unsafeSkipPermissions: session.prepared.unsafeSkipPermissions,
+      permission: session.permission ?? session.prepared.permission,
+      sandbox: (session.permission ?? session.prepared.permission).agySandbox,
+      unsafeSkipPermissions: (session.permission ?? session.prepared.permission).agySkipPermissions,
       supervision: session.prepared.supervision,
       wakeParent: false,
       parentAgent: session.ownerAgent,
@@ -834,6 +906,18 @@ export class RunManager {
 
   consumeSessionEvent(session, event, turn) {
     const run = turn?.id ? session.turnRuns.get(turn.id) : undefined
+    if (event.event === 'init' && !session.permission?.agyPermissionMode) {
+      try {
+        session.permission = verifyAgyPermissionEcho(session.permission, event)
+        session.resolvePermission(session.permission)
+      } catch (error) {
+        session.permissionError = error
+        session.rejectPermission(error)
+        if (run) this.failPermissionEcho(run, error)
+        else void session.broker?.terminate(error)
+        return
+      }
+    }
     if (!run) return
     run.rawEventTail = (run.rawEventTail ?? Promise.resolve())
       .then(() => fs.mkdir(run.logDir, { recursive: true, mode: 0o700 }))
@@ -872,15 +956,34 @@ export class RunManager {
     if (options.model) argv.push('--model', options.model)
     if (options.effort) argv.push('--effort', options.effort)
     if (options.agent) argv.push('--agent', options.agent)
-    if (options.sandbox) argv.push('--sandbox')
-    if (options.unsafeSkipPermissions) argv.push('--dangerously-skip-permissions')
     if (options.jsonSchema) argv.push('--json-schema', options.jsonSchema)
-    argv.push(...(account.runArgs ?? []))
-    return argv
+    const accountArgs = [...(account.runArgs ?? [])]
+    for (const arg of [...(account.commandArgs ?? []), ...accountArgs]) {
+      if (permissionFlagName(arg)) {
+        throw new UnsupportedDelegatedPermissionError(
+          `AGY permission flags are owned by the DSH permission translator: ${permissionFlagName(arg)}`,
+          'AGY_PERMISSION_FLAG_DUPLICATE',
+        )
+      }
+    }
+    return [...appendAgyPermissionFlags(argv, options.permission), ...accountArgs]
   }
 
   buildRunInput(task) {
     return `${JSON.stringify({ event: 'user', message: { content: String(task) } })}\n`
+  }
+
+  failPermissionEcho(run, error) {
+    const detail = `${error.code || 'AGY_PERMISSION_ECHO_INVALID'}: ${errorMessage(error)}`
+    const claim = this.claimTerminal(run, 'failed', { source: 'permission-echo' })
+    if (claim.changed) {
+      run.terminalSettlement = this.settleTerminalClaim(run, 'permission-echo', 'failed', {
+        error: detail,
+        detail: 'AGY permission echo verification failed',
+      })
+    }
+    run.abortKind = 'permission-echo'
+    run.process?.terminate()
   }
 
   consumeLine(run, line, telemetryStream) {
@@ -896,6 +999,12 @@ export class RunManager {
     const stateDelta = {}
     let terminalProposal
     if (event.event === 'init') {
+      try {
+        run.permission = verifyAgyPermissionEcho(run.permission, event)
+      } catch (error) {
+        this.failPermissionEcho(run, error)
+        return
+      }
       stateDelta.conversationId = event.conversation_id || event.init?.conversation_id || run.conversationId
     } else if (event.event === 'step_update') {
       const step = event.step_update ?? {}
@@ -995,6 +1104,7 @@ export class RunManager {
     const summary = this.runSummary(run)
     await fs.writeFile(run.files.final, `${JSON.stringify({
       summary,
+      permission: run.permission ?? { source: 'legacy-unknown' },
       result: run.resultEnvelope,
       response: run.response,
       error: run.error,
@@ -1039,7 +1149,7 @@ export class RunManager {
         officialCliOnly: true,
         privateApi: false,
         quotaTriggeredFailover: false,
-        unsafeSkipPermissions: run.unsafeSkipPermissions,
+        permission: run.permission ?? { source: 'legacy-unknown' },
       },
       ...(run.metaExtra ?? {}),
       ...extra,
@@ -1689,6 +1799,37 @@ function allowedRootsSnapshot(parentCwd, config) {
   const roots = [...(config.allowedRoots ?? [])]
   if (parentCwd) roots.push(parentCwd)
   return [...new Set(roots.map(root => resolve(root)))]
+}
+
+function permissionFlagName(value) {
+  const option = String(value).split('=', 1)[0]
+  return ['--sandbox', '--dangerously-skip-permissions'].includes(option) ? option : ''
+}
+
+function resolveParentlessPermission({ options, settings, config, cwd }) {
+  let mode = settings.parentlessPermissionMode
+    ?? config.parentlessPermissionMode
+    ?? 'workspace-write'
+  const legacySandbox = options.sandbox
+  const legacyBypass = options.unsafeSkipPermissions === true
+  const hasLegacySandbox = legacySandbox !== undefined
+
+  if (legacyBypass && hasLegacySandbox && legacySandbox === true) {
+    const error = new Error('parentless sandbox and unsafe permission overrides conflict')
+    error.code = 'AGY_PARENTLESS_PERMISSION_CONFLICT'
+    throw error
+  }
+  if (legacyBypass || (hasLegacySandbox && legacySandbox === false)) {
+    if (!config.allowUnsafeSkipPermissions) {
+      const error = new Error('legacy parentless permission widening is disabled; use parentlessPermissionMode')
+      error.code = 'AGY_PARENTLESS_LEGACY_PERMISSION_DISABLED'
+      throw error
+    }
+    mode = 'danger-full-access'
+  } else if (hasLegacySandbox) {
+    mode = legacySandbox ? 'workspace-write' : mode
+  }
+  return parentlessPermission(mode, cwd)
 }
 
 function redactArgv(argv) {

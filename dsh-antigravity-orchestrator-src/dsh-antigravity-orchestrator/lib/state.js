@@ -2,7 +2,7 @@ import { promises as fs } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { normalizeQuota, nowIso, publicAccount, publicProxyProfile, slug, withoutUndefined } from './utils.js'
 
-const STATE_VERSION = 6
+const STATE_VERSION = 7
 
 export class UnsupportedStateVersionError extends Error {
   constructor(version) {
@@ -54,7 +54,8 @@ function initialState(seed = {}) {
       defaultModel: seed.defaultModel || '',
       defaultEffort: seed.defaultEffort || 'high',
       defaultAgent: seed.defaultAgent || '',
-      defaultSandbox: seed.defaultSandbox !== false,
+      parentlessPermissionMode: seed.parentlessPermissionMode
+        ?? (seed.defaultSandbox === false ? 'danger-full-access' : 'workspace-write'),
       defaultSupervision: seed.defaultSupervision || 'milestones',
       defaultWakeParent: seed.defaultWakeParent === true,
       notifyEveryToolSteps: Number.isSafeInteger(seed.notifyEveryToolSteps) ? seed.notifyEveryToolSteps : 5,
@@ -89,10 +90,17 @@ function migrate(raw, seed) {
     version = migrated.version
   }
   const base = initialState(seed)
+  const migratedSettings = { ...(migrated.settings ?? {}) }
+  if (!migratedSettings.parentlessPermissionMode) {
+    migratedSettings.parentlessPermissionMode = migratedSettings.defaultSandbox === false
+      ? 'danger-full-access'
+      : base.settings.parentlessPermissionMode
+  }
+  delete migratedSettings.defaultSandbox
   return withoutUndefined({
     ...base,
     ...migrated,
-    settings: { ...base.settings, ...(migrated.settings ?? {}) },
+    settings: { ...base.settings, ...migratedSettings },
     accounts: normalizeAccounts(migrated.accounts, base.accounts, seed),
     proxyProfiles: normalizeProxyProfiles(migrated.proxyProfiles),
     conversations: migrated.conversations && typeof migrated.conversations === 'object' ? migrated.conversations : {},
@@ -107,6 +115,7 @@ const STATE_MIGRATIONS = new Map([
   [3, migrateVersion3To4],
   [4, migrateVersion4To5],
   [5, migrateVersion5To6],
+  [6, migrateVersion6To7],
 ])
 
 function migrateVersion1To2(state) {
@@ -163,6 +172,18 @@ function migrateVersion5To6(state) {
   }
 }
 
+function migrateVersion6To7(state) {
+  const settings = { ...(state.settings ?? {}) }
+  settings.parentlessPermissionMode = settings.parentlessPermissionMode
+    ?? (settings.defaultSandbox === false ? 'danger-full-access' : 'workspace-write')
+  delete settings.defaultSandbox
+  return {
+    ...state,
+    version: 7,
+    settings,
+  }
+}
+
 function normalizeRunSummary(summary) {
   if (!summary || typeof summary !== 'object') return summary
   return withoutUndefined({
@@ -171,8 +192,34 @@ function normalizeRunSummary(summary) {
     ownerSessionId: typeof summary.ownerSessionId === 'string' && summary.ownerSessionId ? summary.ownerSessionId : undefined,
     jobId: typeof summary.jobId === 'string' && summary.jobId ? summary.jobId : undefined,
     artifacts: Array.isArray(summary.artifacts) ? summary.artifacts.map(String) : [],
+    permission: normalizePermissionSummary(summary.permission),
     partialOutputAvailable: Boolean(summary.partialOutputAvailable || summary.responsePreview),
     terminalObservedByParent: Boolean(summary.terminalObservedByParent),
+  })
+}
+
+function normalizePermissionSummary(permission) {
+  if (!permission || typeof permission !== 'object' || Array.isArray(permission)) {
+    return { source: 'legacy-unknown' }
+  }
+  const source = ['dsh-parent-snapshot', 'parentless-config', 'legacy-unknown'].includes(permission.source)
+    ? permission.source
+    : 'legacy-unknown'
+  return withoutUndefined({
+    source,
+    dshSandboxMode: ['read-only', 'workspace-write', 'danger-full-access'].includes(permission.dshSandboxMode)
+      ? permission.dshSandboxMode
+      : undefined,
+    dshApprovalPolicy: ['ask', 'never'].includes(permission.dshApprovalPolicy)
+      ? permission.dshApprovalPolicy
+      : undefined,
+    workspaceRoot: typeof permission.workspaceRoot === 'string' ? permission.workspaceRoot : undefined,
+    sessionId: typeof permission.sessionId === 'string' ? permission.sessionId : undefined,
+    agySandbox: typeof permission.agySandbox === 'boolean' ? permission.agySandbox : undefined,
+    agySkipPermissions: typeof permission.agySkipPermissions === 'boolean' ? permission.agySkipPermissions : undefined,
+    expectedAgyPermissionMode: typeof permission.expectedAgyPermissionMode === 'string' ? permission.expectedAgyPermissionMode : undefined,
+    agyPermissionMode: typeof permission.agyPermissionMode === 'string' ? permission.agyPermissionMode : undefined,
+    capturedAt: typeof permission.capturedAt === 'string' ? permission.capturedAt : undefined,
   })
 }
 
@@ -274,17 +321,23 @@ export class StateStore {
   async updateSettings(patch) {
     const allowed = [
       'rotationMode', 'defaultAccountId', 'defaultModel', 'defaultEffort', 'defaultAgent',
-      'defaultSandbox', 'defaultSupervision', 'defaultWakeParent', 'notifyEveryToolSteps', 'printTimeout',
+      'parentlessPermissionMode', 'defaultSupervision', 'defaultWakeParent', 'notifyEveryToolSteps', 'printTimeout',
       'minProgressIntervalMs', 'minProgressToolSteps',
       'taskPreamble', 'taskSuffix', 'persistPrompts',
       'defaultProxyProfileId',
     ]
     const next = { ...this.state.settings }
+    if (Object.hasOwn(patch, 'defaultSandbox') && !Object.hasOwn(patch, 'parentlessPermissionMode')) {
+      next.parentlessPermissionMode = patch.defaultSandbox === false ? 'danger-full-access' : 'workspace-write'
+    }
     for (const key of allowed) {
       if (Object.hasOwn(patch, key)) next[key] = patch[key]
     }
     if (!['manual', 'round-robin', 'least-recently-used'].includes(next.rotationMode)) throw new Error('rotationMode must be manual, round-robin, or least-recently-used')
     if (!['', 'low', 'medium', 'high'].includes(next.defaultEffort)) throw new Error('defaultEffort must be low, medium, high, or blank')
+    if (!['workspace-write', 'danger-full-access'].includes(next.parentlessPermissionMode)) {
+      throw new Error('parentlessPermissionMode must be workspace-write or danger-full-access')
+    }
     if (!['off', 'errors', 'milestones', 'verbose'].includes(next.defaultSupervision)) {
       throw new Error('defaultSupervision must be off, errors, milestones, or verbose')
     }
@@ -447,10 +500,16 @@ export class StateStore {
   }
 
   async selectAccount(explicitId) {
+    const account = this.previewAccount(explicitId)
+    await this.commitAccountSelection(account.id, explicitId === undefined)
+    return account
+  }
+
+  /** Resolve the account that would be selected without advancing routing or timestamps. */
+  previewAccount(explicitId) {
     if (explicitId) {
       const account = this.expectAccount(explicitId)
       if (account.enabled === false) throw new Error(`Antigravity account is disabled: ${explicitId}`)
-      await this.markAccountUsed(account.id)
       return account
     }
     const enabled = this.state.accounts.filter(account => account.enabled !== false)
@@ -461,15 +520,26 @@ export class StateStore {
       const candidates = healthy.length ? healthy : enabled
       const index = this.state.settings.rotationCursor % candidates.length
       account = candidates[index]
-      this.state.settings.rotationCursor = (index + 1) % candidates.length
-      await this.save()
     } else if (this.state.settings.rotationMode === 'least-recently-used') {
       account = [...enabled].sort((left, right) => String(left.lastUsedAt || '').localeCompare(String(right.lastUsedAt || '')))[0]
     } else {
       account = enabled.find(item => item.id === this.state.settings.defaultAccountId) ?? enabled[0]
     }
-    await this.markAccountUsed(account.id)
     return account
+  }
+
+  async commitAccountSelection(id, advanceRotation = false) {
+    const account = this.expectAccount(id)
+    if (advanceRotation && this.state.settings.rotationMode === 'round-robin') {
+      const enabled = this.state.accounts.filter(item => item.enabled !== false)
+      const healthy = enabled.filter(item => !['auth-required', 'error', 'quota-limited'].includes(item.health?.status))
+      const candidates = healthy.length ? healthy : enabled
+      const index = candidates.findIndex(item => item.id === id)
+      if (index !== -1) this.state.settings.rotationCursor = (index + 1) % candidates.length
+    }
+    account.lastUsedAt = nowIso()
+    account.updatedAt = nowIso()
+    await this.save()
   }
 
   async markAccountUsed(id) {
