@@ -200,7 +200,7 @@ agy --version
 ### 2. 安装预构建插件包
 
 ```sh
-dsh plugin --profile web add ./dsh-antigravity-orchestrator-0.6.9.tgz
+dsh plugin --profile web add ./dsh-antigravity-orchestrator-0.6.10.tgz
 dsh --profile web
 ```
 

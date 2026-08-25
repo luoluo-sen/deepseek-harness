@@ -32,7 +32,7 @@ The dashboard automatically selects Google OAuth, exposes the CLI authorization 
 Install the official `agy` CLI first, then:
 
 ```sh
-dsh plugin --profile web add ./dsh-antigravity-orchestrator-0.6.9.tgz
+dsh plugin --profile web add ./dsh-antigravity-orchestrator-0.6.10.tgz
 dsh --profile web
 ```
 

@@ -206,11 +206,17 @@ function fractionToPercentage(value) {
   return Number.isFinite(fraction) ? Math.max(0, Math.min(100, Math.round(fraction * 100))) : null
 }
 
+/** Build the quota HTTP agent from the account's already-resolved proxy URL. */
+export function createQuotaProxyAgent(proxy) {
+  const url = String(proxy || '').trim()
+  return url ? new ProxyAgent({ getProxyForUrl: () => url }) : undefined
+}
+
 function requestJson(endpoint, token, body, proxy, timeoutMs = 30_000, allowForbiddenWithoutProject = false) {
   return new Promise((resolveResponse, rejectResponse) => {
     const url = new URL(endpoint)
     const payload = Buffer.from(JSON.stringify(body))
-    const agent = proxy ? new ProxyAgent(proxy) : undefined
+    const agent = createQuotaProxyAgent(proxy)
     const transport = url.protocol === 'http:' ? http : https
     const request = transport.request(url, {
       method: 'POST',
