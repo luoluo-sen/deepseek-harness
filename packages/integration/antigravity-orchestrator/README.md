@@ -34,6 +34,10 @@ Exports are generated from Store records into an OS temporary ZIP and deleted af
 
 `tools/legacy_transform.py` is read-only and removes credential-shaped fields, home directories, and environment maps. `importLegacyBundle()` is idempotent and rejects conflicts. Only an explicit verified archive operation renames the old directory to a `.legacy-readonly.<timestamp>` backup; nothing auto-deletes it.
 
+## Web dashboard
+
+When the Web profile loads this package's client bundle, Settings includes an `AGY` section. Selecting it preserves browser history and opens the same-origin dashboard path configured by `routePrefix`; removing or disabling the package removes the entry. The dashboard remains a full page rather than an iframe inside Settings.
+
 ## Configuration
 
 Use `cordis.patch.yml` in a profile that already provides `storage`, `storage-domain`, `credentials`, `subprocess`, `jobs`, and the owner-scoped `tool-jobs` preset controller.

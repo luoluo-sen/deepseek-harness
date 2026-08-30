@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import Storage from '@deepseek-ai/dsh-storage'
+import type { IndexInjection } from '@deepseek-ai/dsh-host-webserver'
 import { DomainFacility } from '@deepseek-ai/dsh-storage-domain'
 import { MemoryStorageBackend } from '../../../storage/storage-domain/tests/helpers/memory-backend.ts'
 import * as Plugin from '../src/index.ts'
@@ -44,6 +45,13 @@ describe('runtime composition and HMR', () => {
     expect(h.services.subagents.registerProvider).toHaveBeenCalledOnce()
     expect(h.services.tools.register).toHaveBeenCalledTimes(3)
     expect(h.ctx.antigravityStore.settings().quotaMode).toBe('disabled')
+    const injections: IndexInjection[] = []
+    h.ctx.emit('webserver/index-inject', injections)
+    expect(injections).toContainEqual({
+      kind: 'global',
+      name: '__DSH_ANTIGRAVITY_ROUTE__',
+      value: '/agy-test',
+    })
     const counts = runtime.manager.resourceCounts()
     expect(counts.runs).toBe(0)
     expect(counts.executions).toBe(0)

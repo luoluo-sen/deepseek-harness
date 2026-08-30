@@ -34,6 +34,10 @@ Persistent stream-json Session 同时只允许一个 Prompt，且每轮恰好一
 
 `tools/legacy_transform.py` 只读源目录，删除凭据字段、HOME 和环境映射。`importLegacyBundle()` 幂等且拒绝冲突。只有显式、校验过的归档操作会将旧目录重命名为 `.legacy-readonly.<timestamp>` 备份，不会自动删除。
 
+## Web 控制面
+
+Web Profile 加载本包的 Client Bundle 后，设置面板会出现 `AGY` 入口。选择该入口会保留浏览器历史，并打开 `routePrefix` 配置的同源控制面路径；移除或停用本包时入口随之消失。控制面保持为完整页面，不会以 iframe 嵌入设置面板。
+
 ## 配置
 
 在已经提供 `storage`、`storage-domain`、`credentials`、`subprocess`、`jobs` 以及按 Owner 挂载的 `tool-jobs` Controller 的 Profile 中使用 `cordis.patch.yml`。

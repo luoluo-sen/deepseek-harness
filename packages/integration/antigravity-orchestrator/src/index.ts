@@ -8,7 +8,9 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-host-webserver'
 import z from '@deepseek-ai/schemastery'
+import { AGY_DASHBOARD_ROUTE_GLOBAL, normalizeAgyRoutePrefix } from './dashboard-route.ts'
 import { AntigravityDomainStore } from './domain/store.ts'
 import { AntigravityRuntime } from './runtime.ts'
 
@@ -70,6 +72,11 @@ export type * from './types.ts'
  * @param config - Validated plugin configuration.
  */
 export async function apply(ctx: Context, config: Config = {}): Promise<void> {
+  const routePrefix = normalizeAgyRoutePrefix(config.routePrefix)
+  ctx.on('webserver/index-inject', (table) => {
+    table.push({ kind: 'global', name: AGY_DASHBOARD_ROUTE_GLOBAL, value: routePrefix })
+  })
+
   const existingStore = ctx.get('antigravityStore')
   if (existingStore === undefined) {
     const fiber = ctx.plugin(AntigravityDomainStore)
@@ -89,7 +96,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   })
   const runtime = new AntigravityRuntime(ctx, {
     providerName: config.providerName ?? 'antigravity',
-    routePrefix: config.routePrefix ?? '/agy',
+    routePrefix,
     adminToken: config.adminToken ?? '',
   })
   await runtime.start()

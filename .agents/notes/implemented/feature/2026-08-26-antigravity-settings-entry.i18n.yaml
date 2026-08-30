@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-08-26-antigravity-settings-entry.md
+2026-08-26-antigravity-settings-entry.md: 01dd2379a6fffb78c0f48f340ff2eda32ac7ae36
+2026-08-26-antigravity-settings-entry.zh.md: 2d6872ed85c5899adcdfef6b68f846f1b12c9a28

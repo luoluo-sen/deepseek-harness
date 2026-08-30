@@ -62,7 +62,7 @@ export class AntigravityRuntime extends Service {
     try {
       const provider: SubagentProvider = {
         name: this.config.providerName,
-        capabilities: { outputSchema: false, depthLimit: false, toolFilter: false, persona: false },
+        capabilities: { agentOptions: false, outputSchema: false, depthLimit: false, toolFilter: false, persona: false },
         inheritsParentContext: false,
         start: request => this.startSubagent(manager, request),
       }
