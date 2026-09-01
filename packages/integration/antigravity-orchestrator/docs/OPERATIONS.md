@@ -3,7 +3,7 @@
 Before enabling the profile:
 
 1. Stop all DSH processes sharing the target DSH home.
-2. Run `dsh --profile web --dump-config` and confirm one `storage-sqlite`, one `session-persistence-sqlite`, JSONL disabled, and distinct `storage.sqlite3`/`sessions.sqlite3` paths.
+2. Run `dsh --profile web --dump-config` and confirm one `storage-sqlite`, one `session-persistence-jsonl` with `root: dshHomePath('sessions')`, and the `storage.sqlite3` path.
 3. Run `tools/legacy_transform.py --source <legacy-dir> --output <bundle.json> --dry-run` and review warnings.
 4. Apply `importLegacyBundle()` and record its source SHA-256 and mutation count.
 5. Keep the legacy source read-only until the rollback period ends.

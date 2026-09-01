@@ -14,7 +14,7 @@
 
 ## 持久化布局
 
-Profile 将该领域路由到 `$DSH_HOME/storage.sqlite3`，并将 DSH SessionPersistence 路由到不同的 `$DSH_HOME/sessions.sqlite3`。插件不解析这两个路径，也不创建自己的持久目录。
+Profile 将该领域路由到 `$DSH_HOME/storage.sqlite3`，并将 DSH SessionPersistence 路由到 `$DSH_HOME/sessions/` 下的每会话 JSONL 日志。插件不解析这两个路径，也不创建自己的持久目录。
 
 表为 `accounts`、`settings`、`runs`、`run_events`、`agy_sessions` 和 `artifacts`。`run_events` 是事实源；写入先持久化事件再更新快照，启动时通过重放修复分裂写入。
 

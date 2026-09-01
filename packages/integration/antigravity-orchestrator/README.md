@@ -14,7 +14,7 @@ Official Antigravity CLI integration for DeepSeek Harness.
 
 ## Durable layout
 
-The profile routes this domain to `$DSH_HOME/storage.sqlite3` and routes DSH SessionPersistence to the distinct `$DSH_HOME/sessions.sqlite3`. The plugin does not resolve either path and does not create a plugin-owned directory.
+The profile routes this domain to `$DSH_HOME/storage.sqlite3` and routes DSH SessionPersistence to the per-session JSONL logs under `$DSH_HOME/sessions/`. The plugin does not resolve either path and does not create a plugin-owned directory.
 
 Tables are `accounts`, `settings`, `runs`, `run_events`, `agy_sessions`, and `artifacts`. `run_events` is authoritative. Writes persist an event before its snapshot; startup replays events and repairs a split write.
 

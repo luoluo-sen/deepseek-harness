@@ -1,7 +1,7 @@
 # Canonical DSH-managed durable layout:
-#   $DSH_HOME/storage.sqlite3  — Antigravity Storage Domain
-#   $DSH_HOME/sessions.sqlite3 — DSH SessionPersistence
-# Keep the files distinct. Row config is a full replacement, not a deep merge.
+#   $DSH_HOME/storage.sqlite3 — Antigravity Storage Domain
+#   $DSH_HOME/sessions/       — DSH SessionPersistence (per-session JSONL logs)
+# Row config is a full replacement, not a deep merge.
 
 - insert:
     - id: storage-sqlite
@@ -17,16 +17,8 @@
       antigravity_orchestrator: sqlite
 
 - id: session-persistence-jsonl
-  disabled: true
-
-- insert:
-    - id: session-persistence-sqlite
-      name: '@deepseek-ai/dsh-session-persistence-sqlite'
-      config:
-        path: !!js dshHomePath('sessions.sqlite3')
-        journalMode: wal
-        preparedSessionCacheSize: 5
-        writeBatchMaxDelayMs: 200
+  config:
+    root: !!js dshHomePath('sessions')
 
 - insert:
     - id: antigravity-orchestrator

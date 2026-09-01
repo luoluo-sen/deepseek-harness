@@ -1,5 +1,5 @@
 param(
-  [switch] $RequireSessionSqlite
+  [switch] $RequireSessionJsonl
 )
 
 $ErrorActionPreference = 'Stop'
@@ -44,23 +44,18 @@ foreach ($relative in $presetPaths) {
   }
 }
 
-if ($RequireSessionSqlite) {
-  if ((Count-Matches '^\- id: session-persistence-sqlite\r?$') -ne 1) {
-    throw 'dump-config must contain exactly one session-persistence-sqlite row'
+if ($RequireSessionJsonl) {
+  if ((Count-Matches '^\- id: session-persistence-jsonl\r?$') -ne 1) {
+    throw 'dump-config must contain exactly one session-persistence-jsonl row'
   }
-  if ($output -notmatch '(?ms)^\- id: session-persistence-jsonl\r?\n.*?disabled: true') {
-    throw 'session-persistence-jsonl must be disabled'
-  }
-  if ($output -notmatch "path: !!js dshHomePath\('sessions\.sqlite3'\)") { throw 'sessions.sqlite3 path is missing' }
-  if ("storage.sqlite3" -eq "sessions.sqlite3") { throw 'storage and session database paths must differ' }
+  if ($output -notmatch "root: !!js dshHomePath\('sessions'\)") { throw 'sessions JSONL root is missing' }
 }
 
 Write-Output 'storage_sqlite_rows=1'
 Write-Output 'antigravity_route=sqlite'
 Write-Output 'tool_jobs_presets=3'
-if ($RequireSessionSqlite) {
-  Write-Output 'session_sqlite_rows=1'
-  Write-Output 'session_jsonl_disabled=true'
-  Write-Output 'database_paths_distinct=true'
+if ($RequireSessionJsonl) {
+  Write-Output 'session_jsonl_rows=1'
+  Write-Output 'session_jsonl_root_dsh_home=true'
 }
 Write-Output 'dump_config_status=PASS'

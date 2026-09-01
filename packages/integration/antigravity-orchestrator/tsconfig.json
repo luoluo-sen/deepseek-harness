@@ -49,9 +49,6 @@
       "path": "../../session/session-persistence"
     },
     {
-      "path": "../../session/session-persistence-sqlite"
-    },
-    {
       "path": "../../subagent/subagent"
     },
     {
