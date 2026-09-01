@@ -1,7 +1,7 @@
 import { PassThrough } from 'node:stream'
 import { describe, expect, it } from 'vitest'
 import type { SubprocessHandle, SubprocessOutcome, SubprocessSpawnSpec } from '@deepseek-ai/dsh-subprocess'
-import { AgySessionBroker } from '../src/agy-session.ts'
+import { AgySessionBroker, oneShotArgv } from '../src/agy-session.ts'
 
 class FakeProcess implements SubprocessHandle {
   readonly pid = 42
@@ -127,6 +127,44 @@ describe('AgySessionBroker', () => {
     await h.broker.close()
   })
 
+  it('destroys the process when a cold resume reports a different conversation id', async () => {
+    const protocolErrors: Error[] = []
+    const child = new FakeProcess()
+    const writes: string[] = []
+    child.stdin.on('data', (chunk) => { writes.push(String(chunk)) })
+    const broker = new AgySessionBroker(() => child, {
+      sessionId: 'session-1',
+      argv: ['agy'],
+      cwd: 'C:/workspace',
+      graceMs: 1_000,
+      conversationId: 'conv-old',
+      onProtocolError: (error) => { protocolErrors.push(error) },
+    })
+    const turn = broker.ask('continue')
+    await tick()
+    child.line({ event: 'init', conversation_id: 'conv-new' })
+    await expect(turn).rejects.toThrow(/cold-resume conversation mismatch: requested conv-old, CLI reported conv-new/)
+    await broker.whenClosed()
+    expect(child.terminated).toBe(true)
+    expect(protocolErrors[0]?.message).toMatch(/cold-resume conversation mismatch/)
+    expect(broker.snapshot().state).toBe('closed')
+  })
+
+  it('accepts a matching id on the first event and adopts fresh ids on later turns', async () => {
+    const h = setup('conv-cold')
+    const turn = h.broker.ask('continue')
+    await tick()
+    h.child.line({ event: 'init', conversation_id: 'conv-cold' })
+    h.child.line({ event: 'result', result: { conversation_id: 'conv-cold', response: 'resumed' } })
+    await expect(turn).resolves.toMatchObject({ conversationId: 'conv-cold' })
+    const second = h.broker.ask('next')
+    await tick()
+    h.child.line({ event: 'result', result: { conversation_id: 'conv-forked', response: 'forked' } })
+    await expect(second).resolves.toMatchObject({ conversationId: 'conv-forked' })
+    h.child.finish()
+    await h.broker.close()
+  })
+
   it('aborting a turn terminates and awaits the process tree', async () => {
     const h = setup()
     const controller = new AbortController()
@@ -136,5 +174,22 @@ describe('AgySessionBroker', () => {
     await h.broker.whenClosed()
     expect(h.child.terminated).toBe(true)
     expect(h.broker.resourceCounts()).toEqual({ reader: 0, idleTimer: 0, activeTurn: 0, process: 0 })
+  })
+})
+
+describe('oneShotArgv', () => {
+  it('builds a single headless print turn without conversation continuity', () => {
+    expect(oneShotArgv(['agy'], 'do the thing')).toEqual([
+      'agy', '--print', 'do the thing', '--output-format', 'stream-json',
+    ])
+    expect(oneShotArgv(['agy'], 'task', { addDirs: ['C:/a', 'C:/b'], jsonSchema: '{"type":"object"}', printTimeout: '30m' })).toEqual([
+      'agy', '--print', 'task', '--output-format', 'stream-json',
+      '--add-dir', 'C:/a', '--add-dir', 'C:/b', '--json-schema', '{"type":"object"}', '--print-timeout', '30m',
+    ])
+  })
+
+  it('rejects empty prompts and empty add-dir entries before spawning', () => {
+    expect(() => oneShotArgv(['agy'], '  ')).toThrow(/non-empty/)
+    expect(() => oneShotArgv(['agy'], 'task', { addDirs: [''] })).toThrow(/non-empty/)
   })
 })

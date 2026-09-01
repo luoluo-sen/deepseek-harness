@@ -19,9 +19,7 @@ export interface DecisionNotice {
   readonly runId: RunId
   readonly eventSeq: number
   readonly text: string
-}
-
-/**
+}/**
  * Coalesces progress and emits only decision-required notices. It has no
  * terminal operation; Jobs completion delivery cannot be duplicated here.
  */
@@ -39,6 +37,17 @@ export class SupervisionBroker {
   /** Queue one immediate decision notice in arrival order. */
   requireDecision(notice: DecisionNotice): void {
     this.decisions.push(Object.freeze({ ...notice }))
+  }
+
+  /**
+   * Withdraw pending decisions for runs that are no longer active. AGY's
+   * stream-json input has no answer event, so a decision can only steer or
+   * cancel the run — never both.
+   */
+  dropDecisionsForRuns(inactive: ReadonlySet<RunId>): void {
+    for (let index = this.decisions.length - 1; index >= 0; index -= 1) {
+      if (inactive.has(this.decisions[index]!.runId)) this.decisions.splice(index, 1)
+    }
   }
 
   /** Consume all immediate decisions; progress remains for the next pre-step digest. */

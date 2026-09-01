@@ -25,6 +25,7 @@ function seed(id: string): RunSeed {
     status: 'starting',
     outcomeClass: 'pending',
     toolStepCount: 0,
+    subagentCount: 0,
     partialOutputAvailable: false,
     artifactIds: [],
     terminalObservedByParent: false,

@@ -35,6 +35,7 @@ function seed(owner: string): RunSeed {
     status: 'starting',
     outcomeClass: 'pending',
     toolStepCount: 0,
+    subagentCount: 0,
     partialOutputAvailable: false,
     artifactIds: [],
     terminalObservedByParent: false,
@@ -56,6 +57,7 @@ describe('parent digest', () => {
     expect(diagnosticOnly?.progressAcks[0]?.eventSeq).toBeGreaterThan(first?.progressAcks[0]?.eventSeq ?? 0)
     await ledger.record({ kind: 'tool-end', type: 'tool-completed', time: now }, {
       toolStepCount: 1,
+      subagentCount: 0,
       lastToolName: 'write_file',
     })
     expect(buildParentDigest(h.store, SessionId('owner-1'))?.fingerprint).not.toBe(first?.fingerprint)

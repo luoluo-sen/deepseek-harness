@@ -20,6 +20,7 @@ function bundle() {
     outcomeClass: 'failed-with-output',
     eventSeq: 1,
     toolStepCount: 1,
+    subagentCount: 0,
     responsePreview: 'usable partial',
     errorSummary: 'legacy failure',
     partialOutputAvailable: true,

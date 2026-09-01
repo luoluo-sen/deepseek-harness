@@ -22,11 +22,21 @@ Profile 将该领域路由到 `$DSH_HOME/storage.sqlite3`，并将 DSH SessionPe
 
 `quotaMode` 默认 `disabled`。可选 `cli-text` 只运行独立官方 `/usage` 命令供管理员查看；文本不会参与路由、账号健康或认证判断。
 
+官方 `result` 事件携带的每轮 token 用量（`usageTokens`：输入/输出/思考/缓存命中/总计）以权威 `usage` 事件落盘并累计进 Run 投影。用量只做记账展示，绝不参与路由、健康或认证判断。
+
+## 执行模式
+
+`executionMode` 按部署（及按请求）选择 `persistent` 或 `oneshot`。Persistent Run 按 owner/account 复用一个 stream-json 进程，支持通过官方 conversation id 多轮续接；冷恢复时若 CLI 报告了不同的 conversation id，将销毁 Session 而非静默采纳新 id。Oneshot Run 执行单次官方 `--print` 轮次后随结果退出：不续接任何上下文，是独立、边界清晰子任务的低成本模式。Oneshot 支持配置声明的 `--add-dir` 工作区白名单、在进程边界校验最终结果的 `--json-schema`，以及 `--print-timeout` 时长上限。
+
 ## Jobs 与 Session
 
 Run 准备阶段不启动进程。Jobs Producer 先完成 Preflight，再启动已准备的 Run 并关联 JobId。普通进度合并为一个 Snapshot，`decision-required` 立即 Steer Owner，终态只由 Jobs 投递一次。
 
 Persistent stream-json Session 同时只允许一个 Prompt，且每轮恰好一个 Result。协议错误、取消或进程退出后销毁 Session；冷恢复使用官方 conversation id。
+
+## 决策
+
+AGY 的 stream-json 输入协议没有应答事件，因此审批无法唤醒等待中的轮次。待决 Decision 经 DSH 审批缝（`ctx.approval`，fail-closed，审计写入 Owner Session 日志）处理：`allowed-once` 将问题 Steer 给 Owner 并保活 Run；其余任何结果——包括 fail-closed 的 `unavailable`——都会取消 Run，因为无人批准即不得执行该动作。
 
 ## 导出与迁移
 

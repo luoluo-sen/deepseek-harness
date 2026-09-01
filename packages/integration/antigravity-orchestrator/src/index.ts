@@ -37,6 +37,12 @@ export interface Config {
   persistPrompts?: boolean
   /** Whether sanitized tool payloads may be retained. Defaults off. */
   persistToolPayloads?: boolean
+  /** Default run execution mode; a request may still pick per-run. */
+  executionMode?: 'persistent' | 'oneshot' | undefined
+  /** Explicit extra workspace directories for one-shot `--add-dir`; empty disables it. */
+  oneShotAddDirs?: readonly string[] | undefined
+  /** One-shot print wait bound, e.g. `30m`. */
+  oneShotPrintTimeout?: string | undefined
 }
 
 /** Schemastery validator for Config. */
@@ -49,7 +55,10 @@ export const Config: z<Config> = z.object({
   maxEventsPerRun: z.number().step(1).min(100).max(100_000).default(2_000),
   persistPrompts: z.boolean().default(false),
   persistToolPayloads: z.boolean().default(false),
-})
+  executionMode: z.union(['persistent', 'oneshot'] as const).default('persistent'),
+  oneShotAddDirs: z.array(z.string().min(1)).default([]),
+  oneShotPrintTimeout: z.string().pattern(/^\d+(ms|s|m|h)$/).default('30m'),
+}) as z<Config>
 
 export { antigravityDomainSpec } from './domain/spec.ts'
 export { AntigravityDomainStore, RunOwnerMismatchError } from './domain/store.ts'
@@ -98,6 +107,11 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     providerName: config.providerName ?? 'antigravity',
     routePrefix,
     adminToken: config.adminToken ?? '',
+    executionMode: config.executionMode ?? 'persistent',
+    oneShotOptions: {
+      ...(config.oneShotAddDirs === undefined || config.oneShotAddDirs.length === 0 ? {} : { addDirs: config.oneShotAddDirs }),
+      printTimeout: config.oneShotPrintTimeout ?? '30m',
+    },
   })
   await runtime.start()
 }

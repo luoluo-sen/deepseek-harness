@@ -29,6 +29,7 @@ const prepared: PreparedRun = {
   taskHash: 'a'.repeat(64),
   cwd: process.cwd(),
   preparedAt: now,
+  executionMode: 'persistent',
 }
 
 class PersistentFakeProcess implements SubprocessHandle {
@@ -95,6 +96,39 @@ describe('official AGY executor boundary', () => {
     expect(parseAgyLine(JSON.stringify({ event: 'permission_request', question: 'Allow write?' }), '')).toMatchObject({
       decisionRequired: 'Allow write?',
       event: { kind: 'decision-required' },
+    })
+  })
+
+  it('records official result usage as an authoritative usage event and projection delta', () => {
+    const line = JSON.stringify({
+      event: 'result',
+      result: {
+        conversation_id: 'conv-1',
+        status: 'SUCCESS',
+        response: 'done',
+        usage: { input_tokens: 10, output_tokens: 20, thinking_tokens: 5, cache_read_tokens: 7, total_tokens: 42 },
+      },
+    })
+    const update = parseAgyLine(line, '')
+    expect(update).toMatchObject({
+      event: { kind: 'usage', payload: { status: 'SUCCESS', usage: { inputTokens: 10, outputTokens: 20, thinkingTokens: 5, cacheReadTokens: 7, totalTokens: 42 } } },
+      stateDelta: { usageTokens: { totalTokens: 42 } },
+    })
+    expect(parseAgyLine(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', usage: { input_tokens: -1 } } }), '')).toMatchObject({
+      event: { payload: { status: 'SUCCESS' } },
+    })
+    expect(parseAgyLine(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', usage: 'nope' } }), '').stateDelta).not.toHaveProperty('usageTokens')
+  })
+
+  it('lifts subagent delegation to a first-class event and counts it in the projection', () => {
+    const line = JSON.stringify({
+      event: 'subagent_info',
+      subagent_info: { conversation_id: 'child-conv-9', log_uri: 'file:///tmp/child.log' },
+    })
+    const update = parseAgyLine(line, '', false, 2)
+    expect(update).toMatchObject({
+      event: { kind: 'tool-start', type: 'subagent', payload: { subagent: { conversationId: 'child-conv-9', logUri: 'file:///tmp/child.log' } } },
+      stateDelta: { subagentCount: 3 },
     })
   })
 
@@ -203,5 +237,49 @@ describe('official AGY executor boundary', () => {
     child.finish()
     await expect(promise).resolves.toMatchObject({ exitCode: 0, stdout: 'Gemini quota text' })
     expect(seen[0]).toEqual(['agy', '/usage'])
+  })
+
+  it('runs a one-shot print process that records usage and exits with its result', async () => {
+    const child = new PersistentFakeProcess()
+    const seen: string[][] = []
+    const subprocess = {
+      resolveExecutable: vi.fn(async () => 'agy'),
+      spawn: vi.fn((spec: { readonly argv: readonly string[] }) => {
+        seen.push([...spec.argv])
+        return child
+      }),
+    } as unknown as SubprocessRuntime
+    const executor = new OfficialAgyExecutor(subprocess, {} as never, store(), 5_000, { addDirs: ['C:/extra'], printTimeout: '30m' })
+    const execution = executor.start({ ...prepared, executionMode: 'oneshot', task: 'fix the bug' })
+    await new Promise<void>(resolve => setImmediate(resolve))
+    expect(seen[0]).toEqual([
+      'agy', '--print', 'fix the bug', '--output-format', 'stream-json', '--add-dir', 'C:/extra', '--print-timeout', '30m',
+    ])
+    child.stdout.write(`${JSON.stringify({
+      event: 'result',
+      result: { response: 'fixed', status: 'SUCCESS', usage: { input_tokens: 1, output_tokens: 2, thinking_tokens: 0, cache_read_tokens: 0, total_tokens: 3 } },
+    })}\n`)
+    child.finish()
+    await expect(execution.done).resolves.toMatchObject({ status: 'completed', responsePreview: 'fixed' })
+    const updates: unknown[] = []
+    for await (const update of execution.updates) updates.push(update)
+    expect(updates.some(update => JSON.stringify(update).includes('"kind":"usage"'))).toBe(true)
+  })
+
+  it('fails a one-shot process that exits non-zero without a terminal result', async () => {
+    const child = new PersistentFakeProcess()
+    const subprocess = {
+      resolveExecutable: vi.fn(async () => 'agy'),
+      spawn: vi.fn(() => child),
+    } as unknown as SubprocessRuntime
+    const executor = new OfficialAgyExecutor(subprocess, {} as never, store())
+    const execution = executor.start({ ...prepared, executionMode: 'oneshot' })
+    await new Promise<void>(resolve => setImmediate(resolve))
+    child.finish({ exitCode: 3, signal: null })
+    await expect(execution.done).resolves.toMatchObject({
+      status: 'failed',
+      errorSummary: expect.stringContaining('exited with code 3'),
+    })
+    expect(child.terminated).toBe(false)
   })
 })

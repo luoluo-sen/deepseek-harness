@@ -21,6 +21,8 @@ export interface PrepareRunRequest {
   readonly task: string
   readonly cwd: string
   readonly taskLabel?: string
+  /** `persistent` keeps a conversational process; `oneshot` runs a single headless turn. */
+  readonly executionMode?: 'persistent' | 'oneshot'
 }
 
 /** Prepared identity and process request. Preparation has no process side effects. */
@@ -33,6 +35,7 @@ export interface PreparedRun {
   readonly taskHash: string
   readonly cwd: string
   readonly preparedAt: string
+  readonly executionMode: 'persistent' | 'oneshot'
 }
 
 /** One normalized update produced from official AGY stream-json output. */
@@ -142,6 +145,7 @@ export class RunManager {
       taskHash: createHash('sha256').update(task, 'utf8').digest('hex'),
       cwd: request.cwd,
       preparedAt: this.now(),
+      executionMode: request.executionMode ?? 'persistent',
     })
   }
 
@@ -305,6 +309,7 @@ export class RunManager {
         status: 'starting',
         outcomeClass: 'pending',
         toolStepCount: 0,
+        subagentCount: 0,
         partialOutputAvailable: false,
         artifactIds: [],
         terminalObservedByParent: false,

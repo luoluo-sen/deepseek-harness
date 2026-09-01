@@ -45,6 +45,8 @@ export function buildParentDigest(
     outcomeClass: run.outcomeClass,
     jobId: run.jobId ?? '',
     toolStepCount: run.toolStepCount,
+    subagentCount: run.subagentCount,
+    usageTokens: run.usageTokens?.totalTokens ?? 0,
     lastToolName: run.lastToolName ?? '',
     responsePreview: run.responsePreview ?? '',
     errorSummary: run.errorSummary ?? '',
@@ -57,6 +59,8 @@ export function buildParentDigest(
     const parts = [
       `- ${run.id}: ${run.status} (${run.outcomeClass})`,
       `tools=${run.toolStepCount}`,
+      `subagents=${run.subagentCount}`,
+      run.usageTokens === undefined ? '' : `tokens=${run.usageTokens.totalTokens}`,
       run.lastToolName === undefined ? '' : `latest=${run.lastToolName}`,
       run.partialOutputAvailable ? 'partial-output=yes' : '',
       run.errorSummary === undefined ? '' : `error=${bounded(run.errorSummary, 320)}`,
@@ -88,11 +92,12 @@ export function installParentDigest(
   return ctx.on('agent/pre-step', async (payload, next) => {
     const decision = await next()
     if (decision.kind !== 'enter' || payload.signal.aborted) return decision
-    deliverPendingDecisions(supervision, payload.agent)
+    await deliverPendingDecisions(ctx, supervision, manager, payload.agent)
     const digest = buildParentDigest(store, payload.agent.session.id, maxChars)
     if (digest === undefined || fingerprints.get(payload.agent) === digest.fingerprint) return decision
     fingerprints.set(payload.agent, digest.fingerprint)
     await manager.markTerminalObserved(payload.agent.session.id, digest.terminalRunIds)
+    supervision.dropDecisionsForRuns(new Set(digest.terminalRunIds))
     for (const ack of digest.progressAcks) supervision.acknowledgeProgress(ack.runId, ack.eventSeq)
     return {
       kind: 'enter',

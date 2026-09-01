@@ -21,6 +21,7 @@ const seed: RunSeed = {
   status: 'starting',
   outcomeClass: 'pending',
   toolStepCount: 0,
+  subagentCount: 0,
   partialOutputAvailable: false,
   artifactIds: [],
   terminalObservedByParent: false,

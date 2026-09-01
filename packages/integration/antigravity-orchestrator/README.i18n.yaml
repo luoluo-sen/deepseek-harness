@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/integration/antigravity-orchestrator/README.md
-README.md: 7eaa5736afdaec80de4d0ebaa50ff96a02c68a9f
-README.zh.md: ae1940dcbd37061f71bb874755f6d7c56fadafa8
+README.md: 7cc42d4c1ff45f53e0b6e6304337067ebac87082
+README.zh.md: f878e620781cf6496dad2c0852d1f318f6265a9a

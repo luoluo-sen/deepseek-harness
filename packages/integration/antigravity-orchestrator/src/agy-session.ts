@@ -67,6 +67,7 @@ export class AgySessionBroker {
   private turnCounter = 0
   private eventCount = 0
   private conversationIdValue: string
+  private conversationVerified = false
   private idleTimer: ReturnType<typeof setTimeout> | undefined
   private termination: Promise<void> | undefined
 
@@ -231,7 +232,7 @@ export class AgySessionBroker {
     this.spec.onEvent?.(event, this.activeTurn?.id)
     const kind = event.event
     if (kind === 'init') {
-      this.conversationIdValue = readConversationId(event) || this.conversationIdValue
+      this.verifyConversationId(readConversationId(event))
       return
     }
     if (kind !== 'result') return
@@ -242,7 +243,7 @@ export class AgySessionBroker {
       return
     }
     turn.resultReceived = true
-    this.conversationIdValue = readConversationId(event) || this.conversationIdValue
+    this.verifyConversationId(readConversationId(event))
     this.detachAbort(turn)
     this.activeTurn = undefined
     turn.resolve({
@@ -255,6 +256,28 @@ export class AgySessionBroker {
       this.setState('idle')
       this.armIdleTimer()
     }
+  }
+
+  /**
+   * Accept an observed conversation id, or fail the process on the first
+   * observation after a cold resume that names a different conversation: the
+   * resumed context was not found, and silently adopting the new id would
+   * strand the old one in durable records.
+   */
+  private verifyConversationId(observed: string): void {
+    if (observed === '' || this.conversationVerified) {
+      if (observed !== '') this.conversationIdValue = observed
+      return
+    }
+    this.conversationVerified = true
+    if (observed === this.conversationIdValue) return
+    if (this.conversationIdValue === '') {
+      this.conversationIdValue = observed
+      return
+    }
+    this.protocolFailure(new Error(
+      `AGY cold-resume conversation mismatch: requested ${this.conversationIdValue}, CLI reported ${observed}`,
+    ))
   }
 
   private protocolFailure(error: Error): void {
@@ -325,6 +348,33 @@ export class AgySessionBroker {
 export function persistentSessionArgv(base: readonly string[], conversationId?: string): readonly string[] {
   const argv = [...base, '--input-format', 'stream-json', '--output-format', 'stream-json']
   if (conversationId !== undefined && conversationId.length > 0) argv.push('--conversation', conversationId)
+  return argv
+}
+
+/** Options for a one-shot headless print run; the process exits with its result. */
+export interface OneShotArgvOptions {
+  /** Extra workspace directories passed through official `--add-dir`. */
+  readonly addDirs?: readonly string[]
+  /** JSON schema string enforcing structured output on the final result. */
+  readonly jsonSchema?: string
+  /** Wait bound for the single turn. */
+  readonly printTimeout?: string
+}
+
+/**
+ * Build the exact one-shot print argv. No `--conversation`: a one-shot worker
+ * never resumes prior context; continuity belongs to the persistent mode.
+ */
+export function oneShotArgv(base: readonly string[], prompt: string, options: OneShotArgvOptions = {}): readonly string[] {
+  if (prompt.trim().length === 0) throw new TypeError('one-shot prompt must be non-empty')
+  const argv = [...base, '--print', prompt, '--output-format', 'stream-json']
+  const dirs = options.addDirs ?? []
+  for (const dir of dirs) {
+    if (dir.trim().length === 0) throw new TypeError('one-shot add-dir must be non-empty')
+    argv.push('--add-dir', dir)
+  }
+  if (options.jsonSchema !== undefined) argv.push('--json-schema', options.jsonSchema)
+  if (options.printTimeout !== undefined) argv.push('--print-timeout', options.printTimeout)
   return argv
 }
 

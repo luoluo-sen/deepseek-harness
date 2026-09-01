@@ -55,6 +55,7 @@ describe('antigravity DomainSpec v1', () => {
       outcomeClass: 'pending',
       eventSeq: 0,
       toolStepCount: 0,
+      subagentCount: 0,
       partialOutputAvailable: false,
       artifactIds: [],
       terminalObservedByParent: false,

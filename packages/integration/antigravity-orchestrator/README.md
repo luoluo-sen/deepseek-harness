@@ -22,11 +22,21 @@ Tables are `accounts`, `settings`, `runs`, `run_events`, `agy_sessions`, and `ar
 
 `quotaMode` defaults to `disabled`. Optional `cli-text` runs a separate official `/usage` command for administrator display only. The text is never parsed for routing, account health, or authentication decisions.
 
+Per-turn token usage from official `result` events (`usageTokens`: input/output/thinking/cache-read/total) is recorded as an authoritative `usage` event and accumulated in the run projection. Usage is display-only accounting and never a routing, health, or authentication input.
+
+## Execution modes
+
+`executionMode` selects per deployment (and per request) between `persistent` and `oneshot`. A persistent run keeps one stream-json process per owner/account and supports multi-turn conversation resume through the official `conversation_id`; a cold resume that reports a different conversation id destroys the session instead of silently adopting the new one. A one-shot run executes a single official `--print` turn that exits with its result: it never resumes prior context and is the cheaper mode for independent, boundary-clear subtasks. One-shot runs may carry a Config-declared `--add-dir` workspace whitelist, an optional `--json-schema` enforced on the final result at the process boundary, and a `--print-timeout` bound.
+
 ## Jobs and sessions
 
 Run preparation is process-free. A Jobs producer performs preflight, then starts the prepared Run and links the registry-issued JobId. Ordinary progress is coalesced; `decision-required` steers the owner immediately. Terminal delivery comes from Jobs exactly once.
 
 Persistent stream-json sessions allow one in-flight prompt and exactly one result. A protocol error, abort, or process exit destroys the session. Cold recovery uses the official conversation id.
+
+## Decisions
+
+AGY's stream-json input defines no answer event, so an approval cannot resume a waiting turn. A pending decision is settled through the DSH approval seam (`ctx.approval`, fail-closed, audited in the owner session log): `allowed-once` steers the question to the owner and keeps the run alive; every other outcome — including the fail-closed `unavailable` — cancels the run, because with nobody to approve it the requested action must not proceed.
 
 ## Export and migration
 

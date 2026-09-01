@@ -45,14 +45,23 @@ export class AntigravityRuntime extends Service {
     return this.managerValue
   }
 
-  constructor(ctx: Context, private readonly config: { providerName: string; routePrefix: string; adminToken: string }) {
+  constructor(ctx: Context, private readonly config: {
+    providerName: string
+    routePrefix: string
+    adminToken: string
+    executionMode?: 'persistent' | 'oneshot'
+    oneShotOptions?: { addDirs?: readonly string[]; printTimeout?: string }
+  }) {
     super(ctx, 'antigravityRuntime')
   }
 
   /** Boot Store-backed Manager, Provider, tools, and optional Web route. */
   async start(): Promise<void> {
     if (this.managerValue !== undefined) throw new Error('Antigravity runtime already started')
-    const executor = new OfficialAgyExecutor(this.ctx.subprocess, this.ctx.credentials, this.ctx.antigravityStore)
+    const executor = new OfficialAgyExecutor(this.ctx.subprocess, this.ctx.credentials, this.ctx.antigravityStore, 5_000, {
+      ...(this.config.oneShotOptions?.addDirs === undefined ? {} : { addDirs: this.config.oneShotOptions.addDirs }),
+      ...(this.config.oneShotOptions?.printTimeout === undefined ? {} : { printTimeout: this.config.oneShotOptions.printTimeout }),
+    })
     const manager = await RunManager.open({
       store: this.ctx.antigravityStore,
       executor,
@@ -82,17 +91,21 @@ export class AntigravityRuntime extends Service {
     }
   }
 
-  /** Start one owned run, using the configured default account. */
-  startOwned(task: string, owner: Agent, cwd?: string): ManagedRun {
+  /** Start one owned run, using the configured default account and mode. */
+  startOwned(task: string, owner: Agent, cwd?: string, executionMode?: 'persistent' | 'oneshot'): ManagedRun {
     const accountId = this.defaultAccountId()
     const request = {
       ownerSessionId: owner.session.id,
       accountId,
       task,
       cwd: cwd ?? owner.session.header.cwd ?? '',
+      ...(executionMode === undefined ? {} : { executionMode }),
     }
     if (!request.cwd) throw new Error('Antigravity owner session has no workspace cwd')
-    return this.manager.startPrepared(this.manager.prepare(request))
+    return this.manager.startPrepared(this.manager.prepare({
+      ...request,
+      executionMode: request.executionMode ?? this.config.executionMode ?? 'persistent',
+    }))
   }
 
   /** Start a dashboard-owned run after explicit owner-session validation. */
@@ -208,6 +221,7 @@ export class AntigravityRuntime extends Service {
         task: { type: 'string', required: true, description: 'Self-contained coding task.' },
         cwd: { type: 'string', description: 'Optional workspace directory.' },
         background: { type: 'boolean', description: 'Use DSH Jobs and return immediately. Defaults true.' },
+        execution_mode: { type: 'string', description: "'persistent' keeps a conversational process; 'oneshot' runs one headless turn that exits. Defaults to the deployment mode." },
       },
       output: {
         schema: { type: 'object', additionalProperties: false, properties: { runId: { type: 'string', required: true }, jobId: { type: 'string' }, status: { type: 'string', required: true } } },
@@ -216,16 +230,20 @@ export class AntigravityRuntime extends Service {
       execute: async (args, exec) => {
         if (!exec.agent) throw new Error('antigravity_run requires an Agent owner')
         const background = args.background !== false
+        const executionMode = args.execution_mode === 'oneshot' || args.execution_mode === 'persistent'
+          ? args.execution_mode
+          : undefined
         if (background && this.ctx.get('jobs') !== undefined) {
           const started = await startRunAsJob(this.ctx, manager, {
             ownerSessionId: exec.agent.session.id,
             accountId: this.defaultAccountId(),
             task: args.task,
             cwd: args.cwd ?? exec.agent.session.header.cwd ?? '',
+            ...(executionMode === undefined ? {} : { executionMode }),
           }, exec.agent)
           return { runId: started.run.id, jobId: started.jobId, status: started.run.snapshot()?.status ?? 'starting' }
         }
-        const run = this.startOwned(args.task, exec.agent, args.cwd)
+        const run = this.startOwned(args.task, exec.agent, args.cwd, executionMode)
         if (background) return { runId: run.id, status: run.snapshot()?.status ?? 'starting' }
         const final = await run.done
         return { runId: final.id, status: final.status, responsePreview: final.responsePreview ?? '' }
@@ -287,6 +305,14 @@ function publicRunDto(run: RunRecord): { [key: string]: JsonValue } {
     jobId: run.jobId ?? null,
     toolStepCount: run.toolStepCount,
     lastToolName: run.lastToolName ?? null,
+    subagentCount: run.subagentCount,
+    usageTokens: run.usageTokens === undefined ? null : {
+      inputTokens: run.usageTokens.inputTokens,
+      outputTokens: run.usageTokens.outputTokens,
+      thinkingTokens: run.usageTokens.thinkingTokens,
+      cacheReadTokens: run.usageTokens.cacheReadTokens,
+      totalTokens: run.usageTokens.totalTokens,
+    },
     responsePreview: run.responsePreview ?? null,
     errorSummary: run.errorSummary ?? null,
     partialOutputAvailable: run.partialOutputAvailable,

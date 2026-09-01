@@ -4,9 +4,10 @@
  */
 
 import { createHash } from 'node:crypto'
+import { createInterface } from 'node:readline'
 import type { Readable } from 'node:stream'
 import type { CredentialProvider } from '@deepseek-ai/dsh-credentials'
-import type { SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
+import type { SubprocessHandle, SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
 import type { SessionId as SessionIdType } from '@deepseek-ai/dsh-session'
 import type { RunExecution, RunExecutionOutcome, RunExecutionUpdate, RunExecutor, PreparedRun } from './run-manager.ts'
 import { resolveProcessAuth } from './auth-policy.ts'
@@ -14,8 +15,8 @@ import { buildAgyProcessEnvironment } from './process-environment.ts'
 import type { AntigravityDomainStore } from './domain/store.ts'
 import type { AgySessionId as AgySessionIdType, AccountId, RunId } from './types.ts'
 import { AgySessionId } from './domain/ids.ts'
-import { AgySessionBroker, type AgySessionState } from './agy-session.ts'
-import type { AgySessionRecord } from './domain/spec.ts'
+import { AgySessionBroker, oneShotArgv, type AgySessionState, type OneShotArgvOptions } from './agy-session.ts'
+import type { AgySessionRecord, UsageTokens } from './domain/spec.ts'
 
 interface PersistentSessionEntry {
   readonly key: string
@@ -35,6 +36,7 @@ interface PersistentSessionTurn {
   readonly persistToolPayloads: () => boolean
   readonly response: { value: string }
   readonly terminal: { value?: RunExecutionOutcome }
+  subagentCount: number
 }
 
 /** Official CLI process executor. */
@@ -46,6 +48,7 @@ export class OfficialAgyExecutor implements RunExecutor {
     private readonly credentials: CredentialProvider,
     private readonly store: AntigravityDomainStore,
     private readonly graceMs = 5_000,
+    private readonly oneShotOptions: OneShotArgvOptions = {},
   ) {}
 
   /** Start one CLI process; setup failures settle as failed Run outcomes. */
@@ -53,17 +56,20 @@ export class OfficialAgyExecutor implements RunExecutor {
     const updates = new AsyncQueue<RunExecutionUpdate>()
     const stderr = new AsyncQueue<string>()
     let session: PersistentSessionEntry | undefined
+    let child: SubprocessHandle | undefined
     let canceled = false
     let cancelReason = ''
-    const done = this.launchPersistent(
-      run,
-      updates,
-      stderr,
-      (entry) => { session = entry },
-      () => canceled,
-      () => cancelReason,
-      () => this.store.settings().persistToolPayloads,
-    ).then(
+    const done = (run.executionMode === 'oneshot'
+      ? this.launchOneShot(run, updates, stderr, (handle) => { child = handle }, () => canceled, () => cancelReason, () => this.store.settings().persistToolPayloads)
+      : this.launchPersistent(
+        run,
+        updates,
+        stderr,
+        (entry) => { session = entry },
+        () => canceled,
+        () => cancelReason,
+        () => this.store.settings().persistToolPayloads,
+      )).then(
       outcome => outcome,
       (error: unknown) => ({ status: 'failed' as const, errorSummary: errorMessage(error) }),
     )
@@ -74,8 +80,89 @@ export class OfficialAgyExecutor implements RunExecutor {
       cancel: (reason) => {
         canceled = true
         cancelReason = reason ?? 'canceled'
-        void session?.broker.terminate(new Error(cancelReason))
+        if (session !== undefined) void session.broker.terminate(new Error(cancelReason))
+        else child?.terminate()
       },
+    }
+  }
+
+  /** One headless `--print` process per run; it exits with its own result. */
+  private async launchOneShot(
+    run: PreparedRun,
+    updates: AsyncQueue<RunExecutionUpdate>,
+    stderr: AsyncQueue<string>,
+    onChild: (handle: SubprocessHandle) => void,
+    isCanceled: () => boolean,
+    cancelReason: () => string,
+    persistToolPayloads: () => boolean,
+  ): Promise<RunExecutionOutcome> {
+    const account = this.store.getAccount(run.accountId)
+    if (account === undefined) throw new Error(`unknown Antigravity account ${run.accountId}`)
+    const auth = await resolveProcessAuth(account, this.credentials)
+    if (auth.kind === 'external-worker') {
+      throw new Error(`account ${account.id} requires trusted external worker ${auth.workerRef}; no local worker launcher is configured`)
+    }
+    if (isCanceled()) {
+      updates.end()
+      stderr.end()
+      return { status: 'canceled', errorSummary: cancelReason() }
+    }
+    const env = buildAgyProcessEnvironment(auth)
+    const executable = await this.subprocess.resolveExecutable('agy', env)
+    const child = this.subprocess.spawn({
+      argv: oneShotArgv([executable], run.task, this.oneShotOptions),
+      cwd: run.cwd,
+      env,
+      graceMs: this.graceMs,
+      stdio: { stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' },
+    })
+    onChild(child)
+    child.stderr?.on('data', (chunk) => { stderr.push(String(chunk)) })
+    const persist = persistToolPayloads()
+    let response = ''
+    let subagentCount = 0
+    let terminal: RunExecutionOutcome | undefined
+    const consume = new Promise<void>((resolve, reject) => {
+      const reader = createInterface({ input: child.stdout!, crlfDelay: Infinity })
+      reader.on('line', (line) => {
+        const update = parseAgyLine(line, response, persist, subagentCount)
+        if (update === undefined) return
+        if (typeof update.stateDelta?.subagentCount === 'number') subagentCount = update.stateDelta.subagentCount
+        if (update.responsePreview !== undefined) response = update.responsePreview
+        if (update.terminalStatus !== undefined) {
+          terminal = {
+            status: update.terminalStatus,
+            responsePreview: update.responsePreview ?? response,
+            partialOutputAvailable: Boolean(update.responsePreview ?? response),
+          }
+        }
+        updates.push(update)
+      })
+      reader.on('close', resolve)
+      reader.on('error', reject)
+    })
+    try {
+      const [outcome] = await Promise.all([child.done, consume, readStreamClosed(child.stderr)])
+      if (isCanceled()) {
+        updates.end()
+        stderr.end()
+        return { status: 'canceled', errorSummary: cancelReason(), responsePreview: response, partialOutputAvailable: Boolean(response) }
+      }
+      updates.end()
+      stderr.end()
+      if (terminal !== undefined) return terminal
+      return {
+        status: outcome.exitCode === 0 ? 'completed' : 'failed',
+        responsePreview: response,
+        partialOutputAvailable: Boolean(response),
+        ...(outcome.exitCode === 0 ? {} : { errorSummary: `AGY one-shot process exited with code ${outcome.exitCode ?? 'signal'}` }),
+      }
+    } catch (error) {
+      updates.fail(error)
+      stderr.fail(error)
+      child.terminate()
+      await child.done.catch(() => undefined)
+      throw error
     }
   }
 
@@ -96,6 +183,7 @@ export class OfficialAgyExecutor implements RunExecutor {
       persistToolPayloads,
       response: { value: '' },
       terminal: {},
+      subagentCount: 0,
     }
     entry.active = turn
     entry.activeRunId = run.id
@@ -188,8 +276,9 @@ export class OfficialAgyExecutor implements RunExecutor {
         onEvent: (event) => {
           const active = holder.entry?.active
           if (active === undefined) return
-          const update = parseAgyLine(JSON.stringify(event), active.response.value, active.persistToolPayloads())
+          const update = parseAgyLine(JSON.stringify(event), active.response.value, active.persistToolPayloads(), active.subagentCount)
           if (update === undefined) return
+          if (typeof update.stateDelta?.subagentCount === 'number') active.subagentCount = update.stateDelta.subagentCount
           if (update.responsePreview !== undefined) active.response.value = update.responsePreview
           if (update.terminalStatus !== undefined) {
             active.terminal.value = {
@@ -297,7 +386,7 @@ export async function runOfficialUsage(
   }
 }
 
-export function parseAgyLine(line: string, response: string, persistToolPayloads = false): RunExecutionUpdate | undefined {
+export function parseAgyLine(line: string, response: string, persistToolPayloads = false, subagentCount = 0): RunExecutionUpdate | undefined {
   let value: Record<string, unknown>
   try {
     const parsed: unknown = JSON.parse(line)
@@ -327,6 +416,13 @@ export function parseAgyLine(line: string, response: string, persistToolPayloads
       ...(delta === response ? {} : { responsePreview: delta }),
     }
   }
+  if (value.event === 'subagent_update' || value.event === 'subagent_info') {
+    const info = value.subagent_info && typeof value.subagent_info === 'object' ? value.subagent_info as Record<string, unknown> : {}
+    return {
+      event: { kind: 'tool-start', type: 'subagent', payload: { subagent: subagentPayload(info, persistToolPayloads) } },
+      stateDelta: { subagentCount: subagentCount + 1 },
+    }
+  }
   if (value.event === 'decision_required' || value.event === 'permission_request' || value.event === 'approval_request') {
     const text = externalText(value.question ?? value.prompt ?? value.message ?? value.text) ?? 'AGY requires an owner decision.'
     return {
@@ -340,17 +436,42 @@ export function parseAgyLine(line: string, response: string, persistToolPayloads
     const resultStatus = typeof result.status === 'string' ? result.status : 'unknown'
     const resultError = externalText(result.error)
     const failed = resultStatus.toUpperCase() === 'ERROR' || resultError !== undefined
+    const usage = parseUsageTokens(result.usage)
     return {
-      event: { kind: 'result', type: failed ? 'failed' : 'completed', payload: { status: resultStatus } },
+      event: {
+        kind: 'usage',
+        type: failed ? 'failed' : 'completed',
+        payload: { status: resultStatus, ...(usage === undefined ? {} : { usage }) },
+      },
       terminalStatus: failed ? 'failed' : 'completed',
       stateDelta: {
         ...(resultText ? { responsePreview: resultText, partialOutputAvailable: true } : {}),
         ...(resultError === undefined ? {} : { errorSummary: resultError.slice(0, 4_000) }),
+        ...(usage === undefined ? {} : { usageTokens: usage }),
       },
       ...(resultText ? { responsePreview: resultText } : {}),
     }
   }
   return { event: { kind: 'diagnostic', type: 'agy-event', payload: { event: value.event ?? 'unknown' } } }
+}
+
+/** Parse the official result usage object; malformed accounting yields undefined. */
+export function parseUsageTokens(usage: unknown): UsageTokens | undefined {
+  if (usage === null || typeof usage !== 'object' || Array.isArray(usage)) return undefined
+  const record = usage as Record<string, unknown>
+  const numbers: number[] = []
+  for (const field of ['input_tokens', 'output_tokens', 'thinking_tokens', 'cache_read_tokens', 'total_tokens'] as const) {
+    const value = record[field]
+    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) return undefined
+    numbers.push(value)
+  }
+  return {
+    inputTokens: numbers[0]!,
+    outputTokens: numbers[1]!,
+    thinkingTokens: numbers[2]!,
+    cacheReadTokens: numbers[3]!,
+    totalTokens: numbers[4]!,
+  }
 }
 
 /** Minimal async queue for process streams. */
@@ -424,6 +545,12 @@ async function readStreamText(stream: Readable | undefined): Promise<string> {
   return text
 }
 
+/** Await a piped stream's natural close so `Promise.all` cannot race past it. */
+function readStreamClosed(stream: Readable | undefined): Promise<void> {
+  if (stream === undefined) return Promise.resolve()
+  return new Promise((resolve) => { stream.once('close', resolve) })
+}
+
 function stepPayload(step: Record<string, unknown>, persistToolPayloads: boolean): Record<string, unknown> {
   if (persistToolPayloads) return { ...step }
   const state = typeof step.state === 'string' ? step.state : undefined
@@ -435,6 +562,19 @@ function stepPayload(step: Record<string, unknown>, persistToolPayloads: boolean
     ...(state === undefined ? {} : { state }),
     ...(toolName === undefined ? {} : { toolName }),
     ...(stepIndex === undefined ? {} : { stepIndex }),
+  }
+}
+
+/** Child-trajectory correlation ids are not credential-shaped and are always kept. */
+function subagentPayload(info: Record<string, unknown>, persistToolPayloads: boolean): Record<string, unknown> {
+  if (persistToolPayloads) return { ...info }
+  const conversationId = typeof info.conversation_id === 'string' ? info.conversation_id : undefined
+  const logUri = typeof info.log_uri === 'string' ? info.log_uri : undefined
+  const name = typeof info.name === 'string' ? info.name : undefined
+  return {
+    ...(conversationId === undefined ? {} : { conversationId }),
+    ...(logUri === undefined ? {} : { logUri }),
+    ...(name === undefined ? {} : { name }),
   }
 }
 

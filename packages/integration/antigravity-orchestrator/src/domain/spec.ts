@@ -37,6 +37,15 @@ const credentialReference = nonEmpty.transform(credentialRef)
 
 const healthState = z.enum(['unknown', 'ok', 'degraded', 'unavailable'])
 
+/** Official result usage accounting; display-only, never a routing input. */
+export const usageTokens = z.strictObject({
+  inputTokens: z.number().int().nonnegative(),
+  outputTokens: z.number().int().nonnegative(),
+  thinkingTokens: z.number().int().nonnegative(),
+  cacheReadTokens: z.number().int().nonnegative(),
+  totalTokens: z.number().int().nonnegative(),
+})
+
 /** Independent account-health dimensions; quota never aliases authentication. */
 export const accountHealthRecord = z.strictObject({
   binary: healthState.default('unknown'),
@@ -113,6 +122,8 @@ export const runRecord = z.strictObject({
   jobId: jobId.optional(),
   toolStepCount: z.number().int().nonnegative(),
   lastToolName: nonEmpty.optional(),
+  subagentCount: z.number().int().nonnegative(),
+  usageTokens: usageTokens.optional(),
   responsePreview: z.string().optional(),
   errorSummary: z.string().optional(),
   partialOutputAvailable: z.boolean(),
@@ -168,6 +179,8 @@ export type AccountHealthRecord = z.infer<typeof accountHealthRecord>
 export type SettingsRecord = z.infer<typeof settingsRecord>
 /** Parsed durable run projection. */
 export type RunRecord = z.infer<typeof runRecord>
+/** Official usage-token accounting embedded in run projections. */
+export type UsageTokens = z.infer<typeof usageTokens>
 /** Parsed normalized run event. */
 export type RunEventRecord = z.infer<typeof runEventRecord>
 /** Parsed official AGY process-session record. */
