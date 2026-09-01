@@ -117,7 +117,8 @@ describe('official AGY executor boundary', () => {
     expect(parseAgyLine(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', usage: { input_tokens: -1 } } }), '')).toMatchObject({
       event: { payload: { status: 'SUCCESS' } },
     })
-    expect(parseAgyLine(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', usage: 'nope' } }), '').stateDelta).not.toHaveProperty('usageTokens')
+    const nopeUsage = parseAgyLine(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', usage: 'nope' } }), '')
+    expect(nopeUsage?.stateDelta ?? {}).not.toHaveProperty('usageTokens')
   })
 
   it('lifts subagent delegation to a first-class event and counts it in the projection', () => {

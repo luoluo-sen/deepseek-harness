@@ -50,9 +50,9 @@ describe('real JSONL profile composition', () => {
     expect(units).toEqual({ name: 'antigravity_orchestrator', version: 1 })
     storageDb.close()
     expect(existsSync(sessionsRoot)).toBe(true)
-    const sessionDirName = readdirSync(join(sessionsRoot, '_no-cwd'))[0]
-    const sessionDir = join(sessionsRoot, '_no-cwd', sessionDirName)
-    const files = readdirSync(sessionDir)
+    const entries = readdirSync(join(sessionsRoot, '_no-cwd'))
+    expect(entries.length).toBeGreaterThan(0)
+    const files = entries.flatMap((name) => readdirSync(join(sessionsRoot, '_no-cwd', name)))
     expect(files.some((name) => /^session\.jsonl(\.zstd)?$/.test(name))).toBe(true)
   })
 })
