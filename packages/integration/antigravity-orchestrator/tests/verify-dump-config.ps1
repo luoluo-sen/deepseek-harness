@@ -33,9 +33,9 @@ if ($output -notmatch '(?ms)^\- id: tool-jobs\r?\n\s+name: ''@deepseek-ai/dsh-to
 }
 
 $presetPaths = @(
-  'apps\cli\config\agent-presets\standard\agent.cordis.yml',
-  'apps\cli\config\agent-presets\code\agent.cordis.yml',
-  'apps\cli\config\agent-presets\cordis\agent.cordis.yml'
+  'packages\preset\agent-presets\presets\standard\agent.cordis.yml',
+  'packages\preset\agent-presets\presets\ptc\agent.cordis.yml',
+  'packages\preset\agent-presets\presets\cordis\agent.cordis.yml'
 )
 foreach ($relative in $presetPaths) {
   $preset = Get-Content -LiteralPath (Join-Path $repo $relative) -Raw
